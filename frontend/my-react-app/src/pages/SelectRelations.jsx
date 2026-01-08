@@ -42,6 +42,7 @@ export default function SelectRelations({
 }) {
   const [instructions, setInstructions] = useState([]);
   const [selectedIndices, setSelectedIndices] = useState([]);
+  const [selectedSentences, setSelectedSentences] = useState([]); // New state
   const [relation, setRelation] = useState("and");
   const [combinedSentences, setCombinedSentences] = useState([]);
   const [combinedResult, setCombinedResult] = useState("—");
@@ -71,6 +72,9 @@ export default function SelectRelations({
   // Ref for auto-scrolling to final section
   const finalSectionRef = useRef(null);
 
+  // New refs for sentence navigation
+  const sentenceRefs = useRef([]);
+
   const normalizeSentence = (s) => {
     if (!s) return "";
     let out = s.trim();
@@ -88,21 +92,17 @@ export default function SelectRelations({
     return s.charAt(0).toUpperCase() + s.slice(1);
   };
 
-  // Function to show temporary message - SIMPLIFIED VERSION
+  // Function to show temporary message
   const showMessage = (text, type = "info") => {
     const messageId = ++messageIdRef.current;
     
-    // Hide current message
     setMessage({ text: "", type: "", visible: false });
     
-    // Set new message after a small delay
     setTimeout(() => {
       setMessage({ text, type, visible: true });
       
-      // Auto-hide after 3 seconds
       setTimeout(() => {
         setMessage(prev => {
-          // Only hide if this is still the same message
           if (messageId === messageIdRef.current) {
             return { ...prev, visible: false };
           }
@@ -180,21 +180,51 @@ export default function SelectRelations({
       text: c.text,
       sentence_ids: c.sentence_ids,
       isCombined: true,
-      relation: c.relation // Added relation info
+      relation: c.relation
     }));
 
     return [...original, ...combined];
   }, [instructions, combinedSentences]);
 
+  // Update selected sentences when indices change
+  useEffect(() => {
+    const selected = selectedIndices.map(index => allSteps[index]);
+    setSelectedSentences(selected);
+  }, [selectedIndices, allSteps]);
+
   const toggleSelect = (index) => {
     setSelectedIndices((prev) => {
-      if (prev.includes(index)) return prev.filter((i) => i !== index);
+      if (prev.includes(index)) {
+        return prev.filter((i) => i !== index);
+      }
       if (prev.length >= 2) {
         showMessage("You can only select two sentences.", "warning");
         return prev;
       }
       return [...prev, index];
     });
+  };
+
+  // Remove selected sentence from selection box
+  const removeSelected = (indexToRemove) => {
+    setSelectedIndices(prev => prev.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  // Jump to sentence in list
+  const jumpToSentence = (index) => {
+    if (sentenceRefs.current[index]) {
+      sentenceRefs.current[index].scrollIntoView({ 
+        behavior: 'smooth', 
+        block: 'center' 
+      });
+      
+      // Add highlight effect
+      const element = sentenceRefs.current[index];
+      element.classList.add('highlight-pulse');
+      setTimeout(() => {
+        element.classList.remove('highlight-pulse');
+      }, 1500);
+    }
   };
 
   const buildCombinedSentence = (s1Raw, s2Raw, relation) => {
@@ -293,11 +323,10 @@ export default function SelectRelations({
       text: result,
       sentence_ids: [...ids1, ...ids2],
       isCombined: true,
-      relation: relation, // Store the relation used
-      original_sentences: [step1.text, step2.text] // Store original sentences
+      relation: relation,
+      original_sentences: [step1.text, step2.text]
     };
 
-    // Save discourse relation to backend
     try {
       const response = await fetch(`${API_BASE_URL}/api/add-discourse`, {
         method: "POST",
@@ -318,9 +347,8 @@ export default function SelectRelations({
 
     setCombinedResult(result);
     setCombinedSentences((prev) => [...prev, newCombined]);
-    setSelectedIndices([]);
+    setSelectedIndices([]); // Clear selections after combining
     
-    // Store relation info
     setCombinedRelations(prev => ({
       ...prev,
       [newCombined.sentence_ids.join(",")]: relation
@@ -342,7 +370,6 @@ export default function SelectRelations({
         return;
       }
 
-      // Store as a combined item with relation
       const newItem = {
         type: "combined",
         sentences: step.sentence_ids,
@@ -363,7 +390,6 @@ export default function SelectRelations({
         return;
       }
 
-      // Store as a single sentence
       const newItem = {
         type: "sentence",
         id: step.sentence_id,
@@ -375,7 +401,6 @@ export default function SelectRelations({
       showMessage("✅ Step added to final list", "success");
     }
 
-    // Auto-scroll to final section after a small delay to ensure state update
     setTimeout(() => {
       if (finalSectionRef.current) {
         finalSectionRef.current.scrollIntoView({ 
@@ -391,7 +416,6 @@ export default function SelectRelations({
 
     setCombinedSentences((prev) => prev.filter((_, i) => i !== idx));
     
-    // Also remove from final structure if it exists there
     const removedFromFinal = finalStructure.filter(item => 
       item.type === "combined" && 
       JSON.stringify(item.sentences.sort()) === JSON.stringify(removed.sentence_ids.sort())
@@ -449,36 +473,30 @@ export default function SelectRelations({
 
     try {
       setGenerating(true);
-      setGeneratedText(""); // Clear previous text
+      setGeneratedText("");
       
-      // Clear previous evaluation results when generating new text
       setEvaluationResult(null);
       setShowEvaluation(false);
       evaluationDisplayedRef.current = false;
 
       const recipe_id = `${level}_${taskId}`;
       
-      // Prepare sentence order with relation information
       const sentenceOrder = finalStructure.map(item => {
         if (item.type === "combined") {
-          // For combined sentences, send both the relation and the sentences
-          return {
-            type: "combined",
-            relation: item.relation,
-            sentences: item.sentences
-          };
+          return item.sentences;
         } else {
-          // For single sentences, just send the ID
           return item.id;
         }
       });
       
       const payload = {
         recipe_id: recipe_id,
-        sentence_order: sentenceOrder, // Now includes relation info
+        sentence_order: sentenceOrder,
         ui_language: "english",
         evaluate: false,
       };
+
+      console.log("Sending payload to generate-running-text:", payload);
 
       const response = await fetch(`${API_BASE_URL}/api/generate-running-text`, {
         method: "POST",
@@ -501,7 +519,6 @@ export default function SelectRelations({
       }
     } catch (err) {
       console.error("❌ Generation failed:", err);
-      // Fallback to just concatenating final steps
       const fallbackText = finalSteps.join(" ");
       setGeneratedText(fallbackText);
       showMessage("Using combined text (error occurred)", "warning");
@@ -510,7 +527,6 @@ export default function SelectRelations({
     }
   };
 
-  // Final evaluation function
   const handleSubmitFinalEvaluation = async () => {
     if (!generatedText.trim()) {
       showMessage("Please generate running text first.", "warning");
@@ -520,7 +536,6 @@ export default function SelectRelations({
     try {
       setEvaluating(true);
       setEvaluationResult(null);
-      // Reset display state
       setShowEvaluation(false);
       evaluationDisplayedRef.current = false;
       
@@ -546,12 +561,10 @@ export default function SelectRelations({
       if (data.status === "success") {
         setEvaluationResult(data);
         
-        // Show evaluation after a small delay to ensure state is updated
         setTimeout(() => {
           setShowEvaluation(true);
           evaluationDisplayedRef.current = true;
           
-          // Show success message
           showMessage(
             `Evaluation complete! Score: ${data.similarity_score}% - ${data.is_correct ? 'Perfect match!' : 'Needs improvement'}`,
             data.is_correct ? "success" : "warning"
@@ -566,6 +579,11 @@ export default function SelectRelations({
     } finally {
       setEvaluating(false);
     }
+  };
+
+  const handleCloseEvaluation = () => {
+    setShowEvaluation(false);
+    evaluationDisplayedRef.current = false;
   };
 
   const handleRemoveFromFinal = (index) => {
@@ -672,14 +690,6 @@ export default function SelectRelations({
     }
   };
 
-  const selectedCount = selectedIndices.length;
-
-  // Close evaluation overlay function
-  const handleCloseEvaluation = () => {
-    setShowEvaluation(false);
-    evaluationDisplayedRef.current = false;
-  };
-
   if (loading) {
     return (
       <div className="select-relations-container">
@@ -693,14 +703,13 @@ export default function SelectRelations({
 
   return (
     <div className="select-relations-container">
-      {/* Temporary Message Display - SINGLE INSTANCE */}
+      {/* Temporary Message Display */}
       {message.visible && (
         <div className={`message-banner ${message.type}`}>
           <span>{message.text}</span>
           <button 
             className="message-close" 
             onClick={() => {
-              // Hide message immediately
               setMessage({ text: "", type: "", visible: false });
             }}
           >
@@ -709,7 +718,7 @@ export default function SelectRelations({
         </div>
       )}
 
-      {/* ✅ EVALUATION DISPLAY OVERLAY - SINGLE INSTANCE */}
+      {/* Evaluation Overlay */}
       {showEvaluation && evaluationResult && (
         <div className="evaluation-overlay">
           <div className="evaluation-card">
@@ -775,273 +784,387 @@ export default function SelectRelations({
         </div>
       )}
       
-      {/* ✅ MAIN HEADER */}
+      {/* Main Header */}
       <header className="relations-header">
-        <button
-          className="navigation-btn"
-          onClick={onBack || (() => window.history.back())}
-        >
-          <span className="btn-icon">⬅</span> Go Back
-        </button>
+        <div className="header-top">
+          <button
+            className="navigation-btn"
+            onClick={onBack || (() => window.history.back())}
+          >
+            <span className="btn-icon">⬅</span> Back to Dashboard
+          </button>
+          
+          <div className="task-info-header">
+            <span className="task-badge level">{level.toUpperCase()}</span>
+            <span className="task-badge task">Task {taskId}</span>
+            <span className="task-badge count">{instructions.length} Sentences</span>
+          </div>
+        </div>
         
-        <div className="header-content">
-          <div>
-            <h1 className="main-title">Sentence Relations Builder</h1>
+        <div className="header-main">
+          <div className="header-title-section">
+            <h1 className="main-title">
+              <span className="title-icon">🔗</span>
+              Sentence Relations Builder
+            </h1>
             <p className="subtitle">
-              Combine steps with logical relations and assemble a clean final recipe text.
+              Select any two sentences and combine them using logical relations
             </p>
-            <div className="task-info">
-              <span className="task-badge">Level: {level}</span>
-              <span className="task-badge">Task: {taskId}</span>
-              <span className="task-badge">Sentences: {instructions.length}</span>
-            </div>
           </div>
           
-          <div className="header-stats">
-            <div className="stat-card">
-              <div className="stat-value">{selectedCount}/2</div>
-              <div className="stat-label">Selected</div>
-            </div>
-            <div className="stat-card accent">
-              <div className="stat-value">{relation}</div>
-              <div className="stat-label">Current Relation</div>
+          <div className="selection-summary">
+            <div className={`summary-card ${selectedIndices.length === 0 ? 'empty' : selectedIndices.length === 1 ? 'partial' : 'ready'}`}>
+              <div className="summary-icon">
+                {selectedIndices.length === 0 ? '👉' : selectedIndices.length === 1 ? '✅' : '🎯'}
+              </div>
+              <div className="summary-content">
+                <div className="summary-title">
+                  {selectedIndices.length === 0 && 'Select Sentences'}
+                  {selectedIndices.length === 1 && 'Select One More'}
+                  {selectedIndices.length === 2 && 'Ready to Combine!'}
+                </div>
+                <div className="summary-details">
+                  {selectedIndices.length === 0 && 'Click on any two sentences below'}
+                  {selectedIndices.length === 1 && `Selected 1 sentence`}
+                  {selectedIndices.length === 2 && `2 sentences selected`}
+                </div>
+                {selectedIndices.length > 0 && (
+                  <button 
+                    className="clear-selections-btn"
+                    onClick={() => setSelectedIndices([])}
+                  >
+                    Clear Selections
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </header>
 
-      {/* ✅ MAIN CONTENT - 2 COLUMNS */}
+      {/* Main Content - Scrollable Sentences */}
       <div className="relations-content">
-        {/* LEFT PANEL - AVAILABLE STEPS */}
+        {/* Left Panel - Available Steps */}
         <div className="content-panel left-panel">
           <div className="panel-header">
-            <h2 className="panel-title">Available Steps</h2>
-            <div className="panel-badge">
-              <span className="badge-count">{instructions.length}</span>
-              <span>original</span>
-              <span className="badge-divider">•</span>
-              <span className="badge-count">{combinedSentences.length}</span>
-              <span>combined</span>
-            </div>
-          </div>
-
-          {/* SELECTION STATUS */}
-          <div className="selection-status">
-            <div className={`status-message ${selectedCount === 2 ? 'success' : ''}`}>
-              <span className="status-icon">
-                {selectedCount === 0 ? '👉' : selectedCount === 1 ? '✅' : '🎯'}
-              </span>
-              {selectedCount === 0 && 'No steps selected yet.'}
-              {selectedCount === 1 && `Selected: Step ${selectedIndices[0] + 1}. Select one more step.`}
-              {selectedCount === 2 && `Selected: Step ${selectedIndices[0] + 1} and Step ${selectedIndices[1] + 1}.`}
-            </div>
-          </div>
-
-          {/* STEPS LIST */}
-          <div className="steps-list">
-            {allSteps.length === 0 ? (
-              <div className="empty-steps">
-                <div className="empty-icon">📝</div>
-                <p>No steps found from backend.</p>
+            <div className="panel-title-section">
+              <h2 className="panel-title">
+                <span className="panel-icon">📝</span>
+                Available Sentences ({allSteps.length})
+              </h2>
+              <div className="selection-guide">
+                <span className="guide-icon">💡</span>
+                Click to select (max 2)
               </div>
-            ) : (
-              allSteps.map((s, i) => {
-                const isSelected = selectedIndices.includes(i);
-                const isOriginal = !s.isCombined;
+            </div>
+            <div className="panel-badge">
+              <span className="badge-count">{instructions.length}</span> original
+              {combinedSentences.length > 0 && (
+                <>
+                  <span className="badge-divider">•</span>
+                  <span className="badge-count amber">{combinedSentences.length}</span> combined
+                </>
+              )}
+            </div>
+          </div>
 
-                return (
-                  <div
-                    key={`step-${i}-${s.sentence_id || s.sentence_ids?.join("-")}`}
-                    className={`step-card ${isOriginal ? 'original' : 'combined'} ${isSelected ? 'selected' : ''}`}
-                    onClick={() => toggleSelect(i)}
-                  >
-                    <div className="step-header">
-                      <div className="step-meta">
-                        <div className="step-number">{i + 1}</div>
-                        <div className={`step-type ${isOriginal ? 'type-original' : 'type-combined'}`}>
-                          {isOriginal ? "Original" : "Combined"}
-                          {s.letter && ` (${s.letter})`}
-                          {s.relation && ` [${s.relation}]`}
+          {/* Scrollable Sentences List */}
+          <div className="sentences-list-container">
+            <div className="sentences-list-header">
+              <div className="selection-counter">
+                <span className="counter-label">Selected:</span>
+                <span className={`counter-value ${selectedIndices.length === 2 ? 'ready' : ''}`}>
+                  {selectedIndices.length}/2
+                </span>
+              </div>
+            </div>
+            
+            <div className="sentences-list">
+              {allSteps.length === 0 ? (
+                <div className="empty-steps">
+                  <div className="empty-icon">📝</div>
+                  <p>No sentences found</p>
+                </div>
+              ) : (
+                allSteps.map((s, i) => {
+                  const isSelected = selectedIndices.includes(i);
+                  const isOriginal = !s.isCombined;
+
+                  return (
+                    <div
+                      key={`step-${i}-${s.sentence_id || s.sentence_ids?.join("-")}`}
+                      ref={el => sentenceRefs.current[i] = el}
+                      className={`sentence-item ${isOriginal ? 'original' : 'combined'} ${isSelected ? 'selected' : ''}`}
+                      onClick={() => toggleSelect(i)}
+                    >
+                      {/* Item Header */}
+                      <div className="item-header">
+                        <div className="item-meta">
+                          <div className="item-number">#{i + 1}</div>
+                          <div className={`item-type ${isOriginal ? 'type-original' : 'type-combined'}`}>
+                            {isOriginal ? (
+                              <>
+                                <span className="type-icon original">○</span>
+                                <span>Original</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="type-icon combined">🔄</span>
+                                <span>Combined</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="item-actions">
+                          <button
+                            type="button"
+                            className="add-final-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAddToFinal(s);
+                            }}
+                            title="Add to final list"
+                          >
+                            <span className="btn-icon">+</span> Add to Final
+                          </button>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="add-to-final-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleAddToFinal(s);
-                        }}
-                        style={{
-                          padding: "6px 12px",
-                          fontSize: "12px",
-                          background: "linear-gradient(135deg, #8b5cf6, #7c3aed)",
-                          color: "white",
-                          border: "none",
-                          borderRadius: "6px",
-                          cursor: "pointer",
-                          fontWeight: "500",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "4px",
-                          transition: "all 0.2s",
-                          boxShadow: "0 2px 5px rgba(139, 92, 246, 0.3)"
-                        }}
-                        onMouseEnter={(e) => {
-                          e.target.style.transform = "translateY(-1px)";
-                          e.target.style.boxShadow = "0 4px 10px rgba(139, 92, 246, 0.4)";
-                        }}
-                        onMouseLeave={(e) => {
-                          e.target.style.transform = "translateY(0)";
-                          e.target.style.boxShadow = "0 2px 5px rgba(139, 92, 246, 0.3)";
-                        }}
-                      >
-                        <span style={{ fontSize: "14px" }}>+</span> Add to Final
-                      </button>
-                    </div>
-                    <div className="step-text">
-                      <p>{s.text}</p>
-                    </div>
-                    <div className="step-footer">
-                      <span className="step-id">ID: {s.sentence_id || s.sentence_ids?.join(", ")}</span>
-                      {isSelected && (
-                        <div className="selection-indicator">
-                          <span className="indicator-dot"></span>
-                          <span>Selected</span>
+                      
+                      {/* Sentence Text */}
+                      <div className="item-text">
+                        <p>{s.text}</p>
+                      </div>
+                      
+                      {/* Item Footer */}
+                      <div className="item-footer">
+                        <div className="item-id">
+                          <span className="id-icon">🆔</span>
+                          {s.sentence_id || s.sentence_ids?.slice(0, 2).join(", ")}
                         </div>
-                      )}
+                        
+                        {/* Selection Status */}
+                        {isSelected && (
+                          <div className="selection-status">
+                            <span className="status-icon">✓</span>
+                            <span className="status-text">Selected</span>
+                          </div>
+                        )}
+                        
+                        {/* Jump Button */}
+                        {/* <button
+                          type="button"
+                          className="jump-to-sentence-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            jumpToSentence(i);
+                          }}
+                          title="Jump to this sentence"
+                        >
+                          🔍
+                        </button> */}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
 
-        {/* RIGHT PANEL - COMBINATION */}
+        {/* Right Panel - Combination Tools & Results */}
         <div className="content-panel right-panel">
           <div className="panel-header">
-            <h2 className="panel-title">Combination History</h2>
+            <div className="panel-title-section">
+              <h2 className="panel-title">
+                <span className="panel-icon">🛠️</span>
+                Combine Sentences
+              </h2>
+              <div className="combination-status">
+                {selectedIndices.length === 2 ? 'Ready to combine!' : 'Select 2 sentences'}
+              </div>
+            </div>
             <div className="panel-badge">
-              <span className="badge-count">{combinedSentences.length}</span>
-              <span>combined steps</span>
+              <span className="badge-count amber">{combinedSentences.length}</span> combined
             </div>
           </div>
 
-          {/* RELATION SELECTOR */}
-          <div className="relation-selector">
-            <div className="selector-header">
-              <h3>Choose Relation</h3>
-              <p>Select any two steps on the left, then connect them with a relation.</p>
+          {/* Selected Sentences Preview Box */}
+          <div className="selected-sentences-box">
+            <div className="selected-box-header">
+              <h3>Selected for Combining</h3>
+              <span className="selected-count">
+                {selectedIndices.length}/2
+              </span>
             </div>
-
-            <div className="selector-body">
-              <select
-                id="relation"
-                value={relation}
-                onChange={(e) => setRelation(e.target.value)}
-                className="relation-dropdown"
-              >
-                {RELATIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
+            
+            {selectedIndices.length === 0 ? (
+              <div className="empty-selected">
+                <div className="empty-selected-icon">👆</div>
+                <p>No sentences selected</p>
+                <small>Click on sentences from the left panel</small>
+              </div>
+            ) : (
+              <div className="selected-items-list">
+                {selectedSentences.map((sentence, idx) => (
+                  <div key={`selected-${selectedIndices[idx]}`} className="selected-item-card">
+                    <div className="selected-item-header">
+                      <div className="selected-item-order">
+                        <span className="selected-order-badge">{idx + 1}</span>
+                        <span className="selected-item-index">#{selectedIndices[idx] + 1}</span>
+                      </div>
+                      <button
+                        className="remove-selected-btn"
+                        onClick={() => removeSelected(idx)}
+                        title="Remove from selection"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="selected-item-text">
+                      {sentence.text.length > 100 
+                        ? `${sentence.text.substring(0, 100)}...` 
+                        : sentence.text}
+                    </div>
+                    <div className="selected-item-footer">
+                      <button
+                        className="jump-to-selected-btn"
+                        onClick={() => jumpToSentence(selectedIndices[idx])}
+                        title="Jump to this sentence in list"
+                      >
+                        Jump to Sentence →
+                      </button>
+                    </div>
+                  </div>
                 ))}
-              </select>
-              <button
-                type="button"
-                onClick={handleCombine}
-                className="combine-btn"
-                disabled={selectedCount !== 2}
-              >
-                <span className="combine-icon">🔗</span>
-                Combine selected ({selectedCount}/2)
-              </button>
+              </div>
+            )}
+          </div>
+
+          {/* Combination Controls */}
+          <div className="combination-controls">
+            <div className="controls-header">
+              <h3>Combine Selected Sentences</h3>
+              {selectedIndices.length === 2 && (
+                <div className="selected-indicator">
+                  <span className="indicator-text">
+                    Sentences #{selectedIndices.map(i => i + 1).join(' and #')} selected
+                  </span>
+                </div>
+              )}
+            </div>
+            
+            <div className="controls-body">
+              <div className="relation-selector-section">
+                <label className="selector-label">
+                  <span className="label-icon">🔗</span>
+                  Choose a relation:
+                </label>
+                <div className="selector-wrapper">
+                  <select
+                    value={relation}
+                    onChange={(e) => setRelation(e.target.value)}
+                    className="relation-selector-dropdown"
+                  >
+                    {RELATIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="selector-arrow">▼</div>
+                </div>
+              </div>
+              
+              <div className="combine-action-section">
+                <button
+                  type="button"
+                  onClick={handleCombine}
+                  className="combine-action-btn"
+                  disabled={selectedIndices.length !== 2}
+                >
+                  <span className="action-icon">🔗</span>
+                  <span className="action-text">
+                    {selectedIndices.length === 2 ? 'Combine Sentences' : 'Select 2 Sentences First'}
+                  </span>
+                </button>
+                {selectedIndices.length === 2 && (
+                  <div className="combine-help">
+                    <span className="help-icon">💡</span>
+                    Creates a new combined sentence using the selected relation
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* LATEST COMBINED PREVIEW */}
-          <div className="preview-card">
-            <div className="preview-header">
-              <h3>Latest Combined Sentence</h3>
-              <span className="preview-badge">Preview</span>
-            </div>
-            <div className="preview-text" id="combinedResult">
-              {combinedResult}
-            </div>
-          </div>
-
-          {/* COMBINED LIST */}
-          <div className="combined-list">
+          {/* Combined Sentences List */}
+          <div className="combined-sentences-list">
             <div className="list-header">
-              <h3>Combined Sentences</h3>
-              <span className="list-count">{combinedSentences.length} items</span>
+              <h3>Combined Sentences ({combinedSentences.length})</h3>
+              {combinedSentences.length > 0 && (
+                <button
+                  type="button"
+                  className="save-all-btn"
+                  onClick={handleSaveAll}
+                >
+                  💾 Save All
+                </button>
+              )}
             </div>
 
             {combinedSentences.length === 0 ? (
               <div className="empty-combined">
-                <div className="empty-icon">🔗</div>
-                <p>No combined sentences yet. Select two steps and click "Combine selected".</p>
+                <div className="empty-illustration">
+                  <div className="illustration-icon">🔗</div>
+                  <div className="illustration-text">No combined sentences yet</div>
+                </div>
+                <p className="empty-guide">
+                  Select two sentences from the left panel and click "Combine" above
+                </p>
               </div>
             ) : (
-              <div className="combined-items">
-                    {combinedSentences.map((s, i) => (
-                      <div key={`combined-${i}`} className="combined-item">
-                        <div className="item-content">
-                          <div className="item-number">{i + 1}</div>
-                          <div className="item-text">
-                            <p>{s.text}</p>
-                            {s.relation && (
-                              <div className="relation-indicator">
-                                <span className="relation-tag">Relation: {s.relation}</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center" }}>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCombined(i)}
-                            style={{
-                              padding: "6px 12px",
-                              background: "#fee2e2",
-                              color: "#dc2626",
-                              border: "none",
-                              borderRadius: "6px",
-                              cursor: "pointer",
-                              fontWeight: "500",
-                              fontSize: "12px",
-                              transition: "all 0.2s",
-                              boxShadow: "0 1px 3px rgba(220, 38, 38, 0.1)",
-                              whiteSpace: "nowrap",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              minHeight: "32px"
-                            }}
-                            onMouseEnter={(e) => {
-                              e.target.style.background = "#fecaca";
-                              e.target.style.transform = "translateY(-1px)";
-                              e.target.style.boxShadow = "0 3px 8px rgba(220, 38, 38, 0.2)";
-                            }}
-                            onMouseLeave={(e) => {
-                              e.target.style.background = "#fee2e2";
-                              e.target.style.transform = "translateY(0)";
-                              e.target.style.boxShadow = "0 1px 3px rgba(220, 38, 38, 0.1)";
-                            }}
-                          >
-                            <span style={{ marginRight: "4px" }}>🗑️</span>
-                            Remove
-                          </button>
-                        </div>
+              <div className="combined-items-scroll">
+                {combinedSentences.map((s, i) => (
+                  <div key={`combined-${i}`} className="combined-sentence-item">
+                    <div className="combined-item-header">
+                      <div className="item-number">#{i + 1}</div>
+                      <div className="item-relation">
+                        <span className="relation-icon-small">🔗</span>
+                        {s.relation}
                       </div>
-                    ))}
+                      {i === combinedSentences.length - 1 && (
+                        <span className="new-badge">New</span>
+                      )}
+                    </div>
+                    <div className="combined-item-text">
+                      {s.text}
+                    </div>
+                    <div className="combined-item-footer">
+                      <div className="item-source">
+                        <span className="source-icon">📌</span>
+                        Created from {s.sentence_ids.length} sentences
+                      </div>
+                      <div className="item-actions">
+                        <button
+                          type="button"
+                          className="remove-combined-btn"
+                          onClick={() => handleRemoveCombined(i)}
+                          title="Remove this combined sentence"
+                        >
+                          <span className="remove-icon">🗑️</span>
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* ✅ FINAL SECTION - Add ref here */}
+      {/* Final Section */}
       <section className="final-section" ref={finalSectionRef}>
         <div className="section-header">
           <div>
@@ -1222,7 +1345,7 @@ export default function SelectRelations({
             </div>
           </div>
 
-          {/* PREVIEW PANEL - NO AUTO PREVIEW OF FINAL TEXT */}
+          {/* PREVIEW PANEL */}
           <div className="preview-panel">
             <div className="preview-content">
               <div className="text-header">
