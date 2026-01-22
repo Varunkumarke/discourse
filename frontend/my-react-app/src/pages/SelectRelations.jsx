@@ -1,48 +1,49 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import "./SelectRelations.css";
+import UserManual from "./UserManual";
 
 const RELATIONS = [
-  "although",
-  "if then",
-  "then",
-  "if",
-  "otherwise",
-  "or",
   "after",
-  "before",
-  "thus",
-  "that's why",
+  "along with",
+  "although",
+  "and",
   "as a result",
+  "as well as",
   "because",
   "because of",
-  "due to",
-  "and",
-  "as well as",
+  "before",
   "besides",
-  "in addition",
-  "along with",
-  "not only..but also",
   "but",
-  "even though",
   "despite",
-  "however",
-  "in other words",
+  "due to",
+  "even though",
   "for example",
+  "however",
+  "if",
+  "if then",
+  "in addition",
+  "in other words",
+  "not only..but also",
+  "or",
+  "otherwise",
+  "that's why",
+  "then",
+  "thus",
 ];
 
-// API Base URL
-const API_BASE_URL = "http://localhost:5000";
+const API_BASE_URL = "http://10.4.16.167:3003";
 
 export default function SelectRelations({
   task = null,
   level = "easy",
   taskId = 1,
+  category = "Text Composition", // ADDED: Receive category prop
   onBack = null,
 }) {
   const [instructions, setInstructions] = useState([]);
   const [selectedIndices, setSelectedIndices] = useState([]);
-  const [selectedSentences, setSelectedSentences] = useState([]); // New state
+  const [selectedSentences, setSelectedSentences] = useState([]);
   const [relation, setRelation] = useState("and");
   const [combinedSentences, setCombinedSentences] = useState([]);
   const [combinedResult, setCombinedResult] = useState("—");
@@ -53,251 +54,309 @@ export default function SelectRelations({
   const [generatedText, setGeneratedText] = useState("");
   const [generating, setGenerating] = useState(false);
   const [userOrders, setUserOrders] = useState({});
-  
-  // Store relation information for each combined sentence
   const [combinedRelations, setCombinedRelations] = useState({});
-  
-  // Evaluation states
   const [evaluating, setEvaluating] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState(null);
   const [showEvaluation, setShowEvaluation] = useState(false);
-  
-  // New state for temporary messages
-  const [message, setMessage] = useState({ text: "", type: "", visible: false });
+  const [message, setMessage] = useState({
+    text: "",
+    type: "",
+    visible: false,
+  });
+  const [showUserManual, setShowUserManual] = useState(false);
   const messageIdRef = useRef(0);
-  
-  // Ref to track if we're already showing evaluation
   const evaluationDisplayedRef = useRef(false);
-  
-  // Ref for auto-scrolling to final section
   const finalSectionRef = useRef(null);
-
-  // New refs for sentence navigation
   const sentenceRefs = useRef([]);
+  const [inFinalSentences, setInFinalSentences] = useState(new Set());
+  const [inFinalCombinedSentences, setInFinalCombinedSentences] = useState(
+    new Set(),
+  );
 
-  const normalizeSentence = (s) => {
-    if (!s) return "";
-    let out = s.trim();
-    if (out.endsWith(".")) out = out.slice(0, -1);
-    return out;
+  // 🔥 ADDED: Check if category is Text Composition
+  const isTextComposition = category === "Text Composition";
+
+  // ADD MANUAL HANDLERS
+  const handleShowManual = () => {
+    setShowUserManual(true);
   };
 
-  const lowerFirst = (s) => {
-    if (!s) return "";
-    return s.charAt(0).toLowerCase() + s.slice(1);
+  const handleCloseManual = () => {
+    setShowUserManual(false);
   };
 
-  const upperFirst = (s) => {
-    if (!s) return "";
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  };
+  // Compact utility functions
+  const normalizeSentence = (s) => (s ? s.trim().replace(/\.$/, "") : "");
+  const lowerFirst = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : "");
+  const upperFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
 
-  // Function to show temporary message
+  // Show temporary message
   const showMessage = (text, type = "info") => {
     const messageId = ++messageIdRef.current;
-    
     setMessage({ text: "", type: "", visible: false });
-    
+
     setTimeout(() => {
       setMessage({ text, type, visible: true });
-      
       setTimeout(() => {
-        setMessage(prev => {
-          if (messageId === messageIdRef.current) {
-            return { ...prev, visible: false };
-          }
-          return prev;
-        });
-      }, 3000);
+        setMessage((prev) =>
+          messageId === messageIdRef.current
+            ? { ...prev, visible: false }
+            : prev,
+        );
+      }, 3003);
     }, 50);
   };
 
-  // Fetch sentences from MongoDB
+  // Fetch sentences - ONLY if category is Text Composition
   useEffect(() => {
+    // 🔥 ADDED: Skip fetching if not Text Composition
+    if (!isTextComposition) {
+      setLoading(false);
+      setError("This feature is only available for Text Composition category.");
+      showMessage("Content for this category is coming soon!", "warning");
+      return;
+    }
+
     const loadInstructions = async () => {
       try {
         setLoading(true);
         setError("");
-        
         const mongoTaskId = `${level}_${taskId}`;
         const response = await fetch(
-          `${API_BASE_URL}/api/select-relations/${level}/${taskId}`
+          `${API_BASE_URL}/api/select-relations/${level}/${taskId}`,
         );
 
         if (response.ok) {
           const data = await response.json();
-          
-          if (data.sentences && Array.isArray(data.sentences)) {
+          if (data.sentences?.length) {
             const sentencesList = data.sentences.map((item, index) => ({
               text: item.text,
               sentence_id: item.sentence_id || `sent_${index + 1}`,
               step_number: item.step_number || index + 1,
               letter: item.letter || "",
               level: item.level || level,
-              task_id: item.task_id || mongoTaskId
+              task_id: item.task_id || mongoTaskId,
             }));
-            
             setInstructions(sentencesList);
             showMessage(`Loaded ${sentencesList.length} sentences`, "success");
-          } else {
-            throw new Error("Invalid response format");
-          }
-        } else {
-          throw new Error(`Server error: ${response.status}`);
-        }
+          } else throw new Error("Invalid format");
+        } else throw new Error(`Server error: ${response.status}`);
       } catch (err) {
-        console.error("❌ Error loading from MongoDB:", err);
-        
-        // Fallback to mock data
-        const mockInstructions = [
-          { text: "The student studied hard for the exam.", sentence_id: "sent_1" },
-          { text: "She completed all her assignments on time.", sentence_id: "sent_2" },
-          { text: "He understood the complex concepts.", sentence_id: "sent_3" },
-          { text: "They passed with flying colors.", sentence_id: "sent_4" },
-          { text: "The teacher was very proud.", sentence_id: "sent_5" },
-        ];
-        
-        setInstructions(mockInstructions);
-        showMessage("Using mock data (backend unavailable)", "warning");
+        console.error("❌ Error:", err);
+        // Only show mock data for Text Composition
+        if (isTextComposition) {
+          setInstructions([
+            {
+              text: "The student studied hard for the exam.",
+              sentence_id: "sent_1",
+            },
+            {
+              text: "She completed all her assignments on time.",
+              sentence_id: "sent_2",
+            },
+            {
+              text: "He understood the complex concepts.",
+              sentence_id: "sent_3",
+            },
+            { text: "They passed with flying colors.", sentence_id: "sent_4" },
+            { text: "The teacher was very proud.", sentence_id: "sent_5" },
+          ]);
+          showMessage("Using mock data", "warning");
+        }
       } finally {
         setLoading(false);
       }
     };
-
     loadInstructions();
-  }, [level, taskId]);
+  }, [level, taskId, isTextComposition]);
 
-  const allSteps = useMemo(() => {
-    const original = instructions.map((inst) => ({
-      text: inst.text,
-      sentence_id: inst.sentence_id,
-      isCombined: false,
-      letter: inst.letter,
-      step_number: inst.step_number
-    }));
+  // 🔥 ADDED: Show Coming Soon page for non-Text Composition categories
+  if (!isTextComposition) {
+    return (
+      <div className="select-relations-container">
+        <header className="relations-header">
+          <div className="header-top">
+            <div className="header-left-group">
+              <button
+                className="navigation-btn back-btn"
+                onClick={onBack || (() => window.history.back())}
+              >
+                <span className="btn-icon">⬅</span> Back
+              </button>
+              <div className="header-left">
+                <h1 className="main-title">
+                  <span className="title-icon">🚧</span>Coming Soon
+                </h1>
+                <p className="subtitle">
+                  {category} exercises are under development
+                </p>
+              </div>
+            </div>
+            <div className="header-right-buttons">
+              <button className="help-btn" onClick={handleShowManual}>
+                <span className="btn-icon">❓</span> Help
+              </button>
+            </div>
+          </div>
+        </header>
 
-    const combined = combinedSentences.map((c) => ({
-      text: c.text,
-      sentence_ids: c.sentence_ids,
-      isCombined: true,
-      relation: c.relation
-    }));
+        <div className="coming-soon-content">
+          <div className="coming-soon-illustration">
+            <div className="construction-icon">🚧</div>
+            <h2>Under Construction</h2>
+            <p className="coming-soon-message">
+              The <strong>{category}</strong> feature is currently in development.
+              Please check back soon for updates!
+            </p>
+            <div className="coming-soon-info">
+              <p>📚 In the meantime, you can explore:</p>
+              <ul className="suggestions-list">
+                <li>✅ <strong>Text Composition</strong> - Available now with sentence combining exercises</li>
+                <li>⏳ Vocabulary exercises - Coming soon</li>
+                <li>⏳ Conversation practice - Coming soon</li>
+                <li>⏳ Sentence composition - Coming soon</li>
+              </ul>
+            </div>
+            <button
+              className="primary-btn large"
+              onClick={onBack || (() => window.history.back())}
+            >
+              ← Back to Categories
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-    return [...original, ...combined];
-  }, [instructions, combinedSentences]);
+  const allSteps = useMemo(
+    () => [
+      ...instructions.map((inst) => ({
+        text: inst.text,
+        sentence_id: inst.sentence_id,
+        isCombined: false,
+        letter: inst.letter,
+        step_number: inst.step_number,
+      })),
+      ...combinedSentences.map((c) => ({
+        text: c.text,
+        sentence_ids: c.sentence_ids,
+        isCombined: true,
+        relation: c.relation,
+        original_sentences: c.original_sentences,
+      })),
+    ],
+    [instructions, combinedSentences],
+  );
 
-  // Update selected sentences when indices change
+  // Helper function to check if a step is in final text
+  const isStepInFinal = (step) => {
+    if (step.isCombined) {
+      const combinedId = step.sentence_ids?.sort().join("_") || "";
+      return inFinalCombinedSentences.has(combinedId);
+    } else {
+      return inFinalSentences.has(step.sentence_id);
+    }
+  };
+
   useEffect(() => {
-    const selected = selectedIndices.map(index => allSteps[index]);
-    setSelectedSentences(selected);
+    setSelectedSentences(selectedIndices.map((index) => allSteps[index]));
   }, [selectedIndices, allSteps]);
 
   const toggleSelect = (index) => {
+    const step = allSteps[index];
+
+    if (!step.isCombined && usedSentenceIds.has(step.sentence_id)) {
+      showMessage("This sentence is already used in a combination", "warning");
+      return;
+    }
+
+    if (step.isCombined) {
+      showMessage("Combined sentences cannot be selected", "warning");
+      return;
+    }
+
     setSelectedIndices((prev) => {
-      if (prev.includes(index)) {
-        return prev.filter((i) => i !== index);
-      }
+      if (prev.includes(index)) return prev.filter((i) => i !== index);
       if (prev.length >= 2) {
-        showMessage("You can only select two sentences.", "warning");
+        showMessage("Select maximum 2 sentences", "warning");
         return prev;
       }
       return [...prev, index];
     });
   };
 
-  // Remove selected sentence from selection box
   const removeSelected = (indexToRemove) => {
-    setSelectedIndices(prev => prev.filter((_, idx) => idx !== indexToRemove));
+    setSelectedIndices((prev) =>
+      prev.filter((_, idx) => idx !== indexToRemove),
+    );
   };
 
-  // Jump to sentence in list
   const jumpToSentence = (index) => {
     if (sentenceRefs.current[index]) {
-      sentenceRefs.current[index].scrollIntoView({ 
-        behavior: 'smooth', 
-        block: 'center' 
+      sentenceRefs.current[index].scrollIntoView({
+        behavior: "smooth",
+        block: "center",
       });
-      
-      // Add highlight effect
       const element = sentenceRefs.current[index];
-      element.classList.add('highlight-pulse');
-      setTimeout(() => {
-        element.classList.remove('highlight-pulse');
-      }, 1500);
+      element.classList.add("highlight-pulse");
+      setTimeout(() => element.classList.remove("highlight-pulse"), 1500);
     }
   };
 
   const buildCombinedSentence = (s1Raw, s2Raw, relation) => {
-    let s1 = normalizeSentence(s1Raw);
-    let s2 = normalizeSentence(s2Raw);
-
+    const s1 = normalizeSentence(s1Raw);
+    const s2 = normalizeSentence(s2Raw);
     if (!s1 || !s2) return "";
 
-    switch (relation) {
-      case "then":
-        return upperFirst(`${s1} then ${lowerFirst(s2)}.`);
-      case "and":
-        return upperFirst(`${s1} and ${lowerFirst(s2)}.`);
-      case "or":
-        return upperFirst(`${s1} or ${lowerFirst(s2)}.`);
-      case "but":
-        return upperFirst(`${s1} but ${lowerFirst(s2)}.`);
-      case "as well as":
-        return upperFirst(`${s1} as well as ${lowerFirst(s2)}.`);
-      case "besides":
-        return upperFirst(`${s1} besides ${lowerFirst(s2)}.`);
-      case "in addition":
-        return upperFirst(`${s1} in addition ${lowerFirst(s2)}.`);
-      case "along with":
-        return upperFirst(`${s1} along with ${lowerFirst(s2)}.`);
-      case "if then":
-      case "if":
-        return upperFirst(`If ${lowerFirst(s1)}, then ${lowerFirst(s2)}.`);
-      case "otherwise":
-        return upperFirst(`${s1}. Otherwise, ${lowerFirst(s2)}.`);
-      case "after":
-        return upperFirst(`After ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "before":
-        return upperFirst(`Before ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "because":
-        return upperFirst(`Because ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "because of":
-        return upperFirst(`Because of ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "due to":
-        return upperFirst(`Due to ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "thus":
-        return upperFirst(`${s1}. Thus, ${lowerFirst(s2)}.`);
-      case "that's why":
-        return upperFirst(`${s1}. That's why ${lowerFirst(s2)}.`);
-      case "as a result":
-        return upperFirst(`${s1}. As a result, ${lowerFirst(s2)}.`);
-      case "although":
-        return upperFirst(`Although ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "even though":
-        return upperFirst(`Even though ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "despite":
-        return upperFirst(`Despite ${lowerFirst(s1)}, ${lowerFirst(s2)}.`);
-      case "not only..but also":
-        return upperFirst(`Not only ${lowerFirst(s1)}, but also ${lowerFirst(s2)}.`);
-      case "however":
-        return upperFirst(`${s1}. However, ${lowerFirst(s2)}.`);
-      case "in other words":
-        return upperFirst(`${s1}. In other words, ${lowerFirst(s2)}.`);
-      case "for example":
-        return upperFirst(`${s1}. For example, ${lowerFirst(s2)}.`);
-      default:
-        return upperFirst(`${s1} ${relation} ${lowerFirst(s2)}.`);
-    }
+    const templates = {
+      then: `${s1}, then ${lowerFirst(s2)}.`,
+      and: `${s1} and ${lowerFirst(s2)}.`,
+      or: `${s1} or ${lowerFirst(s2)}.`,
+      but: `${s1}, but ${lowerFirst(s2)}.`,
+      "as well as": `${s1}, as well as ${lowerFirst(s2)}.`,
+      besides: `${s1}; besides, ${lowerFirst(s2)}.`,
+      "in addition": `${s1}; in addition, ${lowerFirst(s2)}.`,
+      "along with": `${s1}, along with ${lowerFirst(s2)}.`,
+      "if then": `If ${lowerFirst(s1)}, then ${lowerFirst(s2)}.`,
+      if: `If ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      otherwise: `${s1}. Otherwise, ${lowerFirst(s2)}.`,
+      after: `After ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      before: `Before ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      because: `${s1} because ${lowerFirst(s2)}.`,
+      "because of": `${s2} because of ${lowerFirst(s1)}.`,
+      "due to": `${s2} due to ${lowerFirst(s1)}.`,
+      thus: `${s1}. Thus, ${lowerFirst(s2)}.`,
+      "that's why": `${s1}. That is why ${lowerFirst(s2)}.`,
+      "as a result": `${s1}. As a result, ${lowerFirst(s2)}.`,
+      although: `Although ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      "even though": `Even though ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      despite: `Despite ${lowerFirst(s1)}, ${lowerFirst(s2)}.`,
+      "not only..but also": `Not only ${lowerFirst(s1)}, but also ${lowerFirst(s2)}.`,
+      however: `${s1}. However, ${lowerFirst(s2)}.`,
+      "in other words": `${s1}. In other words, ${lowerFirst(s2)}.`,
+      "for example": `${s1}. For example, ${lowerFirst(s2)}.`,
+    };
+
+    return upperFirst(
+      templates[relation] || `${s1} ${relation} ${lowerFirst(s2)}.`,
+    );
   };
 
   const handleCombine = async () => {
     if (selectedIndices.length !== 2) {
-      showMessage("Select exactly two sentences.", "warning");
+      showMessage("Select exactly two sentences", "warning");
       return;
     }
 
     const step1 = allSteps[selectedIndices[0]];
     const step2 = allSteps[selectedIndices[1]];
+
+    // Double-check that neither step is a combined sentence
+    if (step1.isCombined || step2.isCombined) {
+      showMessage("Cannot combine combined sentences", "warning");
+      return;
+    }
 
     const ids1 = step1.isCombined ? step1.sentence_ids : [step1.sentence_id];
     const ids2 = step2.isCombined ? step2.sentence_ids : [step2.sentence_id];
@@ -305,17 +364,17 @@ export default function SelectRelations({
     const isSameGroup = combinedSentences.some(
       (c) =>
         ids1.every((id) => c.sentence_ids.includes(id)) &&
-        ids2.every((id) => c.sentence_ids.includes(id))
+        ids2.every((id) => c.sentence_ids.includes(id)),
     );
 
     if (isSameGroup) {
-      showMessage("These sentences are already combined together.", "warning");
+      showMessage("Already combined", "warning");
       return;
     }
 
     const result = buildCombinedSentence(step1.text, step2.text, relation);
     if (!result) {
-      showMessage("Could not combine sentences.", "error");
+      showMessage("Combination failed", "error");
       return;
     }
 
@@ -324,11 +383,11 @@ export default function SelectRelations({
       sentence_ids: [...ids1, ...ids2],
       isCombined: true,
       relation: relation,
-      original_sentences: [step1.text, step2.text]
+      original_sentences: [step1.text, step2.text],
     };
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/add-discourse`, {
+      await fetch(`${API_BASE_URL}/api/add-discourse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -337,114 +396,118 @@ export default function SelectRelations({
           relation: relation,
         }),
       });
-
-      if (response.ok) {
-        console.log("✅ Discourse added");
-      }
     } catch (err) {
-      console.error("❌ Error sending discourse:", err);
+      console.error("❌ Error:", err);
     }
 
     setCombinedResult(result);
     setCombinedSentences((prev) => [...prev, newCombined]);
-    setSelectedIndices([]); // Clear selections after combining
-    
-    setCombinedRelations(prev => ({
+    setSelectedIndices([]);
+    setCombinedRelations((prev) => ({
       ...prev,
-      [newCombined.sentence_ids.join(",")]: relation
+      [newCombined.sentence_ids.join(",")]: relation,
     }));
-    
-    showMessage("✅ Sentences combined successfully!", "success");
+
+    showMessage("✅ Combined!", "success");
   };
+
+  const usedSentenceIds = useMemo(() => {
+    const used = new Set();
+    combinedSentences.forEach((c) =>
+      c.sentence_ids.forEach((id) => used.add(id)),
+    );
+    return used;
+  }, [combinedSentences]);
 
   const handleAddToFinal = (step) => {
     if (step.isCombined) {
+      const combinedId = step.sentence_ids.sort().join("_");
       const alreadyExists = finalStructure.some(
-        (item) =>
-          item.type === "combined" &&
-          JSON.stringify(item.sentences.sort()) === JSON.stringify(step.sentence_ids.sort())
+        (item) => item.type === "combined" && item.combinedId === combinedId,
       );
 
       if (alreadyExists) {
-        showMessage("This combined step is already in the final list.", "warning");
+        showMessage("Already in final list", "warning");
         return;
       }
 
       const newItem = {
         type: "combined",
         sentences: step.sentence_ids,
+        combinedId: combinedId,
         relation: step.relation,
-        text: step.text
+        text: step.text,
       };
-      
+
       setFinalSteps((prev) => [...prev, step.text]);
       setFinalStructure((prev) => [...prev, newItem]);
-      showMessage("✅ Combined step added to final list", "success");
+
+      const newCombinedSet = new Set(inFinalCombinedSentences);
+      newCombinedSet.add(combinedId);
+      setInFinalCombinedSentences(newCombinedSet);
+
+      showMessage("✅ Added to final", "success");
     } else {
       const alreadyExists = finalStructure.some(
-        (item) => item.type === "sentence" && item.id === step.sentence_id
+        (item) => item.type === "sentence" && item.id === step.sentence_id,
       );
 
       if (alreadyExists) {
-        showMessage("This step is already in the final list.", "warning");
+        showMessage("Already in final list", "warning");
         return;
       }
 
       const newItem = {
         type: "sentence",
         id: step.sentence_id,
-        text: step.text
+        text: step.text,
       };
-      
       setFinalSteps((prev) => [...prev, step.text]);
       setFinalStructure((prev) => [...prev, newItem]);
-      showMessage("✅ Step added to final list", "success");
-    }
 
-    setTimeout(() => {
-      if (finalSectionRef.current) {
-        finalSectionRef.current.scrollIntoView({ 
-          behavior: 'smooth', 
-          block: 'nearest'
-        });
-      }
-    }, 100);
+      const newSet = new Set(inFinalSentences);
+      newSet.add(step.sentence_id);
+      setInFinalSentences(newSet);
+
+      showMessage("✅ Added to final", "success");
+    }
   };
 
   const handleRemoveCombined = (idx) => {
     const removed = combinedSentences[idx];
-
     setCombinedSentences((prev) => prev.filter((_, i) => i !== idx));
-    
-    const removedFromFinal = finalStructure.filter(item => 
-      item.type === "combined" && 
-      JSON.stringify(item.sentences.sort()) === JSON.stringify(removed.sentence_ids.sort())
-    ).length > 0;
-    
+
+    const combinedId = removed.sentence_ids.sort().join("_");
+    const removedFromFinal = finalStructure.some(
+      (item) => item.type === "combined" && item.combinedId === combinedId,
+    );
+
     if (removedFromFinal) {
       setFinalSteps((prev) => prev.filter((step) => step !== removed.text));
       setFinalStructure((prev) =>
-        prev.filter((item) => {
-          if (item.type === "combined") {
-            return JSON.stringify(item.sentences.sort()) !== JSON.stringify(removed.sentence_ids.sort());
-          }
-          return true;
-        })
+        prev.filter(
+          (item) =>
+            !(item.type === "combined" && item.combinedId === combinedId),
+        ),
       );
+
+      const newCombinedSet = new Set(inFinalCombinedSentences);
+      newCombinedSet.delete(combinedId);
+      setInFinalCombinedSentences(newCombinedSet);
     }
 
     setSelectedIndices([]);
-    showMessage("✅ Combined sentence removed", "info");
+    showMessage("✅ Removed", "info");
   };
 
   const handleSaveAll = async () => {
     if (combinedSentences.length === 0) {
-      showMessage("No combined sentences to save.", "warning");
+      showMessage("Nothing to save", "warning");
       return;
     }
-    
+
     try {
-      const response = await fetch(`${API_BASE_URL}/api/submit-relations`, {
+      await fetch(`${API_BASE_URL}/api/submit-relations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -455,73 +518,51 @@ export default function SelectRelations({
           final_structure: finalStructure,
         }),
       });
-
-      const data = await response.json();
-      console.log("✅ Saved to backend:", data);
-      showMessage("✅ Combined sentences saved successfully!", "success");
+      showMessage("✅ Saved!", "success");
     } catch (err) {
-      console.error("❌ Error saving:", err);
-      showMessage("Saved locally (backend unavailable)", "warning");
+      console.error("❌ Error:", err);
+      showMessage("Saved locally", "warning");
     }
   };
 
   const handleGenerateRunningText = async () => {
     if (finalStructure.length === 0) {
-      showMessage("Please add at least one step to the final list first.", "warning");
+      showMessage("Add steps first", "warning");
       return;
     }
 
     try {
       setGenerating(true);
       setGeneratedText("");
-      
       setEvaluationResult(null);
       setShowEvaluation(false);
       evaluationDisplayedRef.current = false;
 
-      const recipe_id = `${level}_${taskId}`;
-      
-      const sentenceOrder = finalStructure.map(item => {
-        if (item.type === "combined") {
-          return item.sentences;
-        } else {
-          return item.id;
-        }
-      });
-      
-      const payload = {
-        recipe_id: recipe_id,
-        sentence_order: sentenceOrder,
-        ui_language: "english",
-        evaluate: false,
-      };
+      const response = await fetch(
+        `${API_BASE_URL}/api/generate-running-text`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipe_id: `${taskId}`,
+            sentence_order: finalStructure,
+            ui_language: "english",
+            evaluate: false,
+          }),
+        },
+      );
 
-      console.log("Sending payload to generate-running-text:", payload);
-
-      const response = await fetch(`${API_BASE_URL}/api/generate-running-text`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Server error: ${response.status}`);
-      }
-
+      if (!response.ok) throw new Error(`Server error: ${response.status}`);
       const data = await response.json();
 
       if (data.status === "success") {
-        const resultText = data.generated_text || finalSteps.join(" ");
-        setGeneratedText(resultText);
-        showMessage("✅ Running text generated successfully!", "success");
-      } else {
-        throw new Error(data.message || "Generation failed");
-      }
+        setGeneratedText(data.generated_text || finalSteps.join(" "));
+        showMessage("✅ Generated!", "success");
+      } else throw new Error(data.message || "Failed");
     } catch (err) {
-      console.error("❌ Generation failed:", err);
-      const fallbackText = finalSteps.join(" ");
-      setGeneratedText(fallbackText);
-      showMessage("Using combined text (error occurred)", "warning");
+      console.error("❌ Error:", err);
+      setGeneratedText(finalSteps.join(" "));
+      showMessage("Using combined text", "warning");
     } finally {
       setGenerating(false);
     }
@@ -529,7 +570,7 @@ export default function SelectRelations({
 
   const handleSubmitFinalEvaluation = async () => {
     if (!generatedText.trim()) {
-      showMessage("Please generate running text first.", "warning");
+      showMessage("Generate text first", "warning");
       return;
     }
 
@@ -538,44 +579,36 @@ export default function SelectRelations({
       setEvaluationResult(null);
       setShowEvaluation(false);
       evaluationDisplayedRef.current = false;
-      
-      const task_id = `${level}_${taskId}`;
-      
+
       const response = await fetch(`${API_BASE_URL}/api/evaluate-combination`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          task_id: task_id,
+          task_id: `${taskId}`,
           level: level,
           combined_text: generatedText,
-          selected_sentences: finalStructure.flat()
-        })
+          selected_sentences: finalStructure,
+          status: "completed",
+        }),
       });
 
-      if (!response.ok) {
-        throw new Error(`Evaluation failed: ${response.status}`);
-      }
-
+      if (!response.ok) throw new Error(`Failed: ${response.status}`);
       const data = await response.json();
-      
+
       if (data.status === "success") {
         setEvaluationResult(data);
-        
         setTimeout(() => {
           setShowEvaluation(true);
           evaluationDisplayedRef.current = true;
-          
           showMessage(
-            `Evaluation complete! Score: ${data.similarity_score}% - ${data.is_correct ? 'Perfect match!' : 'Needs improvement'}`,
-            data.is_correct ? "success" : "warning"
+            `Score: ${data.overall_score}/10`,
+            data.is_correct ? "success" : "warning",
           );
         }, 100);
-      } else {
-        throw new Error(data.message || "Evaluation failed");
-      }
+      } else throw new Error(data.message || "Failed");
     } catch (err) {
-      console.error("❌ Final evaluation error:", err);
-      showMessage(`Could not evaluate: ${err.message}`, "error");
+      console.error("❌ Error:", err);
+      showMessage(`Error: ${err.message}`, "error");
     } finally {
       setEvaluating(false);
     }
@@ -587,24 +620,31 @@ export default function SelectRelations({
   };
 
   const handleRemoveFromFinal = (index) => {
+    const itemToRemove = finalStructure[index];
+
     setFinalSteps((prev) => prev.filter((_, i) => i !== index));
     setFinalStructure((prev) => prev.filter((_, i) => i !== index));
 
+    if (itemToRemove.type === "sentence") {
+      const newSet = new Set(inFinalSentences);
+      newSet.delete(itemToRemove.id);
+      setInFinalSentences(newSet);
+    } else if (itemToRemove.type === "combined" && itemToRemove.combinedId) {
+      const newCombinedSet = new Set(inFinalCombinedSentences);
+      newCombinedSet.delete(itemToRemove.combinedId);
+      setInFinalCombinedSentences(newCombinedSet);
+    }
+
     const newOrders = { ...userOrders };
     delete newOrders[index];
-
     const updatedOrders = {};
     Object.keys(newOrders).forEach((key) => {
       const keyNum = parseInt(key);
-      if (keyNum > index) {
-        updatedOrders[keyNum - 1] = newOrders[key];
-      } else {
-        updatedOrders[key] = newOrders[key];
-      }
+      if (keyNum > index) updatedOrders[keyNum - 1] = newOrders[key];
+      else updatedOrders[key] = newOrders[key];
     });
-
     setUserOrders(updatedOrders);
-    showMessage("✅ Step removed from final list", "info");
+    showMessage("✅ Removed", "info");
   };
 
   const moveFinalStep = (index, direction) => {
@@ -623,21 +663,16 @@ export default function SelectRelations({
       return copy;
     });
 
-    showMessage(`✅ Step moved ${direction === -1 ? 'up' : 'down'}`, "success");
+    showMessage(`Moved ${direction === -1 ? "up" : "down"}`, "success");
   };
 
   const handleUserOrderChange = (index, value) => {
-    setUserOrders((prev) => ({
-      ...prev,
-      [index]: value,
-    }));
+    setUserOrders((prev) => ({ ...prev, [index]: value }));
   };
 
   const handleKeepInOrder = () => {
-    const entries = Object.entries(userOrders);
-
-    if (entries.length !== finalSteps.length) {
-      showMessage("Please enter order numbers for all steps before applying the order.", "warning");
+    if (Object.keys(userOrders).length !== finalSteps.length) {
+      showMessage("Enter order for all steps", "warning");
       return;
     }
 
@@ -648,70 +683,64 @@ export default function SelectRelations({
       structure: finalStructure[index],
     }));
 
-    const orderNumbers = itemsWithOrder.map((item) => item.order).filter((o) => o !== 999);
-    const uniqueOrders = new Set(orderNumbers);
-
-    if (orderNumbers.length !== uniqueOrders.size) {
-      showMessage("Duplicate order numbers found! Please use unique numbers for each step.", "error");
+    const orderNumbers = itemsWithOrder
+      .map((item) => item.order)
+      .filter((o) => o !== 999);
+    if (orderNumbers.length !== new Set(orderNumbers).size) {
+      showMessage("Duplicate order numbers", "error");
       return;
     }
 
-    const hasInvalidNumbers = orderNumbers.some((o) => o < 1 || o > finalSteps.length);
-    if (hasInvalidNumbers) {
-      showMessage(`Please use numbers between 1 and ${finalSteps.length}.`, "error");
+    if (orderNumbers.some((o) => o < 1 || o > finalSteps.length)) {
+      showMessage(`Use numbers 1-${finalSteps.length}`, "error");
       return;
     }
 
     itemsWithOrder.sort((a, b) => a.order - b.order);
-
     setFinalSteps(itemsWithOrder.map((item) => item.text));
     setFinalStructure(itemsWithOrder.map((item) => item.structure));
-
     setUserOrders({});
-
-    showMessage("✅ Steps reordered successfully!", "success");
+    showMessage("✅ Reordered", "success");
   };
-
-  const finalText = finalSteps.join(" ");
 
   const handleCopyFinal = async () => {
-    const textToCopy = generatedText || finalText;
-
+    const textToCopy = generatedText || finalSteps.join(" ");
     if (!textToCopy.trim()) {
-      showMessage("No final text to copy.", "warning");
+      showMessage("No text to copy", "warning");
       return;
     }
-
     try {
       await navigator.clipboard.writeText(textToCopy);
-      showMessage("✅ Final text copied to clipboard!", "success");
+      showMessage("✅ Copied!", "success");
     } catch {
-      showMessage("Could not copy text. Please copy manually.", "error");
+      showMessage("Copy failed", "error");
     }
   };
 
-  if (loading) {
+  // SHOW USER MANUAL IF TOGGLED
+  if (showUserManual) {
+    return <UserManual onClose={handleCloseManual} />;
+  }
+
+  if (loading)
     return (
       <div className="select-relations-container">
         <div className="loading-state">
           <div className="loading-spinner"></div>
-          <p>Loading sentences from database...</p>
+          <p>Loading sentences...</p>
         </div>
       </div>
     );
-  }
 
   return (
     <div className="select-relations-container">
-      {/* Temporary Message Display */}
+      {/* Message Banner */}
       {message.visible && (
         <div className={`message-banner ${message.type}`}>
           <span>{message.text}</span>
-          <button 
-            className="message-close" 
-            onClick={() => {
-              setMessage({ text: "", type: "", visible: false });
-            }}
+          <button
+            className="message-close"
+            onClick={() => setMessage({ text: "", type: "", visible: false })}
           >
             ✕
           </button>
@@ -723,57 +752,56 @@ export default function SelectRelations({
         <div className="evaluation-overlay">
           <div className="evaluation-card">
             <div className="evaluation-header">
-              <h3>📊 Detailed Evaluation Results</h3>
-              <button 
-                className="close-btn" 
-                onClick={handleCloseEvaluation}
-              >
+              <h3>📊 Evaluation Results</h3>
+              <button className="close-btn" onClick={handleCloseEvaluation}>
                 ✕
               </button>
             </div>
-            
             <div className="evaluation-body">
-              <div className={`score-card ${evaluationResult.is_correct ? 'correct' : 'incorrect'}`}>
+              <div
+                className={`score-card ${evaluationResult.is_correct ? "correct" : "incorrect"}`}
+              >
                 <div className="score-value">
-                  {evaluationResult.is_correct ? '✅ Perfect Match!' : '📝 Needs Improvement'}
+                  {evaluationResult.is_correct
+                    ? "✅ Perfect!"
+                    : "📝 Needs Improvement"}
                 </div>
                 <div className="score-label">
-                  Similarity Score: <strong>{evaluationResult.similarity_score}%</strong>
+                  Score: <strong>{evaluationResult.overall_score}/10</strong>
+                  <span>({evaluationResult.similarity_percentage}%)</span>
                 </div>
               </div>
-              
               <div className="comparison-section">
                 <div className="comparison-item">
-                  <h4>Your Generated Text:</h4>
+                  <h4>Your Text:</h4>
                   <p className="user-text">{generatedText}</p>
                 </div>
                 <div className="comparison-item">
-                  <h4>Expected Correct Text:</h4>
-                  <p className="correct-text">{evaluationResult.correct_paragraph}</p>
+                  <h4>Expected:</h4>
+                  <p className="correct-text">
+                    {evaluationResult.reference_story || "N/A"}
+                  </p>
                 </div>
               </div>
-              
-              {!evaluationResult.is_correct && evaluationResult.feedback && evaluationResult.feedback.suggestions && evaluationResult.feedback.suggestions.length > 0 && (
+              {evaluationResult.feedback?.length > 0 && (
                 <div className="suggestions-section">
-                  <h4>💡 Suggestions for Improvement:</h4>
+                  <h4>💡 Feedback:</h4>
                   <ul className="suggestions-list">
-                    {evaluationResult.feedback.suggestions.map((suggestion, idx) => (
-                      <li key={idx}>{suggestion}</li>
+                    {evaluationResult.feedback.map((feedback, idx) => (
+                      <li key={idx}>{feedback}</li>
                     ))}
                   </ul>
                 </div>
               )}
-              
               {evaluationResult.is_correct && (
                 <div className="success-message">
                   <div className="success-icon">🎉</div>
-                  <p>Excellent! Your generated text matches the expected output perfectly!</p>
+                  <p>Perfect match!</p>
                 </div>
               )}
             </div>
-            
             <div className="evaluation-footer">
-              <button 
+              <button
                 className="action-btn primary"
                 onClick={handleCloseEvaluation}
               >
@@ -783,185 +811,204 @@ export default function SelectRelations({
           </div>
         </div>
       )}
-      
-      {/* Main Header */}
+
+      {/* Header */}
       <header className="relations-header">
         <div className="header-top">
-          <button
-            className="navigation-btn"
-            onClick={onBack || (() => window.history.back())}
-          >
-            <span className="btn-icon">⬅</span> Back to Dashboard
-          </button>
-          
-          <div className="task-info-header">
-            <span className="task-badge level">{level.toUpperCase()}</span>
-            <span className="task-badge task">Task {taskId}</span>
-            <span className="task-badge count">{instructions.length} Sentences</span>
-          </div>
-        </div>
-        
-        <div className="header-main">
-          <div className="header-title-section">
-            <h1 className="main-title">
-              <span className="title-icon">🔗</span>
-              Sentence Relations Builder
-            </h1>
-            <p className="subtitle">
-              Select any two sentences and combine them using logical relations
-            </p>
-          </div>
-          
-          <div className="selection-summary">
-            <div className={`summary-card ${selectedIndices.length === 0 ? 'empty' : selectedIndices.length === 1 ? 'partial' : 'ready'}`}>
-              <div className="summary-icon">
-                {selectedIndices.length === 0 ? '👉' : selectedIndices.length === 1 ? '✅' : '🎯'}
-              </div>
-              <div className="summary-content">
-                <div className="summary-title">
-                  {selectedIndices.length === 0 && 'Select Sentences'}
-                  {selectedIndices.length === 1 && 'Select One More'}
-                  {selectedIndices.length === 2 && 'Ready to Combine!'}
-                </div>
-                <div className="summary-details">
-                  {selectedIndices.length === 0 && 'Click on any two sentences below'}
-                  {selectedIndices.length === 1 && `Selected 1 sentence`}
-                  {selectedIndices.length === 2 && `2 sentences selected`}
-                </div>
-                {selectedIndices.length > 0 && (
-                  <button 
-                    className="clear-selections-btn"
-                    onClick={() => setSelectedIndices([])}
-                  >
-                    Clear Selections
-                  </button>
-                )}
-              </div>
+          {/* LEFT SIDE: Back + Title */}
+          <div className="header-left-group">
+            <button
+              className="navigation-btn back-btn"
+              onClick={onBack || (() => window.history.back())}
+            >
+              <span className="btn-icon">⬅</span> Back
+            </button>
+
+            <div className="header-left">
+              <h1 className="main-title">
+                <span className="title-icon">🔗</span>Sentence Relations
+              </h1>
+              <p className="subtitle">
+                Select sentences → Combine with discourse → Reorder → Generate → Evaluate
+              </p>
             </div>
+          </div>
+
+          {/* RIGHT SIDE: Help */}
+          <div className="header-right-buttons">
+            <button className="help-btn" onClick={handleShowManual}>
+              <span className="btn-icon">❓</span> Help
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Content - Scrollable Sentences */}
+      {/* Main Content */}
       <div className="relations-content">
-        {/* Left Panel - Available Steps */}
+        {/* Left Panel - Sentences */}
         <div className="content-panel left-panel">
           <div className="panel-header">
             <div className="panel-title-section">
               <h2 className="panel-title">
-                <span className="panel-icon">📝</span>
-                Available Sentences ({allSteps.length})
+                <span className="panel-icon">📝</span>Sentences (
+                {allSteps.length})
               </h2>
-              <div className="selection-guide">
-                <span className="guide-icon">💡</span>
-                Click to select (max 2)
+              <div className="panel-status">
+                <span className="status-count">{instructions.length}</span>{" "}
+                original
+                {combinedSentences.length > 0 && (
+                  <span className="status-divider"> • </span>
+                )}
+                {combinedSentences.length > 0 && (
+                  <span className="status-count amber">
+                    {combinedSentences.length}
+                  </span>
+                )}
+                {combinedSentences.length > 0 && <span> combined</span>}
               </div>
             </div>
             <div className="panel-badge">
-              <span className="badge-count">{instructions.length}</span> original
-              {combinedSentences.length > 0 && (
-                <>
-                  <span className="badge-divider">•</span>
-                  <span className="badge-count amber">{combinedSentences.length}</span> combined
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Scrollable Sentences List */}
-          <div className="sentences-list-container">
-            <div className="sentences-list-header">
               <div className="selection-counter">
                 <span className="counter-label">Selected:</span>
-                <span className={`counter-value ${selectedIndices.length === 2 ? 'ready' : ''}`}>
+                <span
+                  className={`counter-value ${selectedIndices.length === 2 ? "ready" : ""}`}
+                >
                   {selectedIndices.length}/2
                 </span>
               </div>
             </div>
-            
+          </div>
+
+          <div className="sentences-list-container">
+            {/* Instruction moved here - shows when no sentences are selected */}
+            {selectedIndices.length === 0 && (
+              <div className="selection-hint">
+                <span className="hint-icon">👉</span>
+                <span className="hint-text">
+                  Click sentences to select (max 2)
+                </span>
+              </div>
+            )}
+
             <div className="sentences-list">
               {allSteps.length === 0 ? (
                 <div className="empty-steps">
                   <div className="empty-icon">📝</div>
-                  <p>No sentences found</p>
+                  <p>No sentences</p>
                 </div>
               ) : (
                 allSteps.map((s, i) => {
                   const isSelected = selectedIndices.includes(i);
-                  const isOriginal = !s.isCombined;
+                  const isInFinal = isStepInFinal(s);
+                  const isCombinedSentence = s.isCombined;
+                  const isDisabled =
+                    isCombinedSentence || usedSentenceIds.has(s.sentence_id);
 
                   return (
                     <div
                       key={`step-${i}-${s.sentence_id || s.sentence_ids?.join("-")}`}
-                      ref={el => sentenceRefs.current[i] = el}
-                      className={`sentence-item ${isOriginal ? 'original' : 'combined'} ${isSelected ? 'selected' : ''}`}
-                      onClick={() => toggleSelect(i)}
+                      ref={(el) => (sentenceRefs.current[i] = el)}
+                      className={`sentence-item-compact ${s.isCombined ? "combined" : "original"} ${isSelected ? "selected" : ""} ${isInFinal ? "in-final" : ""} ${isDisabled ? "disabled" : ""}`}
+                      onClick={() => !isDisabled && toggleSelect(i)}
+                      role="button"
+                      tabIndex={isDisabled ? -1 : 0}
+                      onKeyDown={(e) =>
+                        !isDisabled && e.key === "Enter" && toggleSelect(i)
+                      }
+                      aria-label={`Sentence ${i + 1}: ${s.text.substring(0, 50)}... ${isDisabled ? "(Combined sentence - cannot be selected)" : ""}`}
+                      aria-disabled={isDisabled}
+                      style={{ cursor: isDisabled ? "not-allowed" : "pointer" }}
                     >
-                      {/* Item Header */}
-                      <div className="item-header">
-                        <div className="item-meta">
-                          <div className="item-number">#{i + 1}</div>
-                          <div className={`item-type ${isOriginal ? 'type-original' : 'type-combined'}`}>
-                            {isOriginal ? (
-                              <>
-                                <span className="type-icon original">○</span>
-                                <span>Original</span>
-                              </>
-                            ) : (
-                              <>
-                                <span className="type-icon combined">🔄</span>
-                                <span>Combined</span>
-                              </>
-                            )}
+                      <div
+                        className={`selection-checkbox ${isSelected ? "checked" : ""} ${isDisabled ? "disabled" : ""}`}
+                      >
+                        {isSelected && <span>✓</span>}
+                        {isDisabled && (
+                          <span className="disabled-icon">🔗</span>
+                        )}
+                      </div>
+                      <div className="sentence-number-compact">#{i + 1}</div>
+                      <div
+                        className={`type-indicator-dot ${s.isCombined ? "combined" : "original"}`}
+                      ></div>
+
+                      <div className="sentence-text-compact">
+                        <span className="sentence-text-content" title={s.text}>
+                          {s.text}
+                        </span>
+                        {isDisabled && (
+                          <span className="disabled-overlay-text"></span>
+                        )}
+                      </div>
+
+                      <div className="quick-actions-compact">
+                        {isSelected && (
+                          <div className="selected-order-badge">
+                            #{selectedIndices.indexOf(i) + 1}
                           </div>
-                        </div>
-                        <div className="item-actions">
+                        )}
+
+                        {/* Already in Final */}
+                        {isInFinal && (
+                          <div className="in-final-badge">✓ Added In Final</div>
+                        )}
+
+                        {/* ORIGINAL sentence → Add to Final */}
+                        {!s.isCombined &&
+                          !isInFinal &&
+                          !usedSentenceIds.has(s.sentence_id) && (
+                            <button
+                              className="add-final-btn-compact"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddToFinal(s);
+                              }}
+                              type="button"
+                            >
+                              Add to Final
+                            </button>
+                          )}
+
+                        {/* ORIGINAL but used */}
+                        {!s.isCombined &&
+                          usedSentenceIds.has(s.sentence_id) &&
+                          !isInFinal && (
+                            <span className="used-badge">Used in Combined</span>
+                          )}
+
+                        {/* COMBINED sentence → Add to Final (optional UX) */}
+                        {s.isCombined && !isInFinal && (
                           <button
-                            type="button"
-                            className="add-final-btn"
+                            className="add-final-btn-compact"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleAddToFinal(s);
                             }}
-                            title="Add to final list"
+                            type="button"
                           >
-                            <span className="btn-icon">+</span> Add to Final
+                            Add to Final
                           </button>
-                        </div>
-                      </div>
-                      
-                      {/* Sentence Text */}
-                      <div className="item-text">
-                        <p>{s.text}</p>
-                      </div>
-                      
-                      {/* Item Footer */}
-                      <div className="item-footer">
-                        <div className="item-id">
-                          <span className="id-icon">🆔</span>
-                          {s.sentence_id || s.sentence_ids?.slice(0, 2).join(", ")}
-                        </div>
-                        
-                        {/* Selection Status */}
-                        {isSelected && (
-                          <div className="selection-status">
-                            <span className="status-icon">✓</span>
-                            <span className="status-text">Selected</span>
-                          </div>
                         )}
-                        
-                        {/* Jump Button */}
-                        {/* <button
-                          type="button"
-                          className="jump-to-sentence-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            jumpToSentence(i);
-                          }}
-                          title="Jump to this sentence"
-                        >
-                          🔍
-                        </button> */}
+
+                        {/* COMBINED sentence → Remove */}
+                        {s.isCombined && (
+                          <button
+                            className="remove-combined-inline-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const indexToRemove = combinedSentences.findIndex(
+                                (c) => c.text === s.text,
+                              );
+                              if (indexToRemove !== -1) {
+                                handleRemoveCombined(indexToRemove);
+                              }
+                            }}
+                            title="Remove combined sentence"
+                            type="button"
+                          >
+                            🗑
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -971,67 +1018,73 @@ export default function SelectRelations({
           </div>
         </div>
 
-        {/* Right Panel - Combination Tools & Results */}
+        {/* Right Panel - Combine Sentences */}
         <div className="content-panel right-panel">
           <div className="panel-header">
             <div className="panel-title-section">
               <h2 className="panel-title">
-                <span className="panel-icon">🛠️</span>
-                Combine Sentences
+                <span className="panel-icon">🛠️</span>Combine Sentences
               </h2>
               <div className="combination-status">
-                {selectedIndices.length === 2 ? 'Ready to combine!' : 'Select 2 sentences'}
+                {selectedIndices.length === 2 ? "Ready!" : "Select 2 sentences"}
               </div>
             </div>
             <div className="panel-badge">
-              <span className="badge-count amber">{combinedSentences.length}</span> combined
+              <span className="badge-count amber">
+                {combinedSentences.length}
+              </span>{" "}
+              combined
             </div>
           </div>
 
-          {/* Selected Sentences Preview Box */}
+          {/* Selected Sentences */}
           <div className="selected-sentences-box">
             <div className="selected-box-header">
-              <h3>Selected for Combining</h3>
-              <span className="selected-count">
-                {selectedIndices.length}/2
-              </span>
+              <h3>Selected for Combination</h3>
+              <span className="selected-count">{selectedIndices.length}/2</span>
             </div>
-            
+
             {selectedIndices.length === 0 ? (
               <div className="empty-selected">
                 <div className="empty-selected-icon">👆</div>
-                <p>No sentences selected</p>
-                <small>Click on sentences from the left panel</small>
+                <p>Click sentences from left panel to select</p>
               </div>
             ) : (
-              <div className="selected-items-list">
+              <div className="selected-items-fixed">
+                {/* Selected Original Sentences */}
                 {selectedSentences.map((sentence, idx) => (
-                  <div key={`selected-${selectedIndices[idx]}`} className="selected-item-card">
-                    <div className="selected-item-header">
-                      <div className="selected-item-order">
-                        <span className="selected-order-badge">{idx + 1}</span>
-                        <span className="selected-item-index">#{selectedIndices[idx] + 1}</span>
+                  <div key={`selected-${idx}`} className="selected-item-fixed">
+                    <div className="selected-order-badge-fixed">{idx + 1}</div>
+                    <div className="selected-item-content">
+                      <div className="selected-item-text-fixed">
+                        {sentence.text}
                       </div>
                       <button
-                        className="remove-selected-btn"
+                        className="remove-selected-btn-fixed"
                         onClick={() => removeSelected(idx)}
-                        title="Remove from selection"
+                        type="button"
                       >
-                        ✕
+                        🗑️
                       </button>
                     </div>
-                    <div className="selected-item-text">
-                      {sentence.text.length > 100 
-                        ? `${sentence.text.substring(0, 100)}...` 
-                        : sentence.text}
-                    </div>
-                    <div className="selected-item-footer">
+                  </div>
+                ))}
+
+                {/* Combined Sentences Preview */}
+                {combinedSentences.map((c, idx) => (
+                  <div
+                    key={`combined-preview-${idx}`}
+                    className="selected-item-fixed combined-preview"
+                  >
+                    <div className="selected-order-badge-fixed">C</div>
+                    <div className="selected-item-content">
+                      <div className="selected-item-text-fixed">{c.text}</div>
                       <button
-                        className="jump-to-selected-btn"
-                        onClick={() => jumpToSentence(selectedIndices[idx])}
-                        title="Jump to this sentence in list"
+                        className="remove-selected-btn-fixed"
+                        onClick={() => handleRemoveCombined(idx)}
+                        type="button"
                       >
-                        Jump to Sentence →
+                        🗑️
                       </button>
                     </div>
                   </div>
@@ -1047,23 +1100,29 @@ export default function SelectRelations({
               {selectedIndices.length === 2 && (
                 <div className="selected-indicator">
                   <span className="indicator-text">
-                    Sentences #{selectedIndices.map(i => i + 1).join(' and #')} selected
+                    Sentences #{selectedIndices.map((i) => i + 1).join(" & #")}
                   </span>
+                  {selectedSentences.some((s) => s.isCombined) && (
+                    <span className="warning-indicator">
+                      ⚠️ Contains combined sentence
+                    </span>
+                  )}
                 </div>
               )}
             </div>
-            
+
             <div className="controls-body">
               <div className="relation-selector-section">
-                <label className="selector-label">
-                  <span className="label-icon">🔗</span>
-                  Choose a relation:
+                <label className="selector-label" htmlFor="relation-select">
+                  <span className="label-icon">🔗</span>Relation:
                 </label>
                 <div className="selector-wrapper">
                   <select
+                    id="relation-select"
                     value={relation}
                     onChange={(e) => setRelation(e.target.value)}
                     className="relation-selector-dropdown"
+                    aria-label="Select relation type"
                   >
                     {RELATIONS.map((r) => (
                       <option key={r} value={r}>
@@ -1074,23 +1133,41 @@ export default function SelectRelations({
                   <div className="selector-arrow">▼</div>
                 </div>
               </div>
-              
+
               <div className="combine-action-section">
                 <button
                   type="button"
                   onClick={handleCombine}
                   className="combine-action-btn"
-                  disabled={selectedIndices.length !== 2}
+                  disabled={
+                    selectedIndices.length !== 2 ||
+                    selectedSentences.some((s) => s.isCombined)
+                  }
+                  aria-label="Combine selected sentences"
+                  title={
+                    selectedSentences.some((s) => s.isCombined)
+                      ? "Cannot combine already combined sentences"
+                      : ""
+                  }
                 >
                   <span className="action-icon">🔗</span>
                   <span className="action-text">
-                    {selectedIndices.length === 2 ? 'Combine Sentences' : 'Select 2 Sentences First'}
+                    {selectedIndices.length === 2
+                      ? "Combine Sentences"
+                      : "Select 2 Sentences First"}
                   </span>
                 </button>
                 {selectedIndices.length === 2 && (
                   <div className="combine-help">
                     <span className="help-icon">💡</span>
-                    Creates a new combined sentence using the selected relation
+                    Creates a new combined sentence that can be added to your
+                    final text
+                    {selectedSentences.some((s) => s.isCombined) && (
+                      <span className="warning-text">
+                        {" "}
+                        (Cannot combine already combined sentences!)
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -1100,12 +1177,13 @@ export default function SelectRelations({
           {/* Combined Sentences List */}
           <div className="combined-sentences-list">
             <div className="list-header">
-              <h3>Combined Sentences ({combinedSentences.length})</h3>
+              <h3>Latest Combined Sentences ({combinedSentences.length})</h3>
               {combinedSentences.length > 0 && (
                 <button
                   type="button"
                   className="save-all-btn"
                   onClick={handleSaveAll}
+                  aria-label="Save all combined sentences"
                 >
                   💾 Save All
                 </button>
@@ -1116,48 +1194,69 @@ export default function SelectRelations({
               <div className="empty-combined">
                 <div className="empty-illustration">
                   <div className="illustration-icon">🔗</div>
-                  <div className="illustration-text">No combined sentences yet</div>
+                  <div className="illustration-text">
+                    No combined sentences yet
+                  </div>
                 </div>
                 <p className="empty-guide">
-                  Select two sentences from the left panel and click "Combine" above
+                  Select two sentences and click "Combine" above
                 </p>
               </div>
             ) : (
               <div className="combined-items-scroll">
-                {combinedSentences.map((s, i) => (
-                  <div key={`combined-${i}`} className="combined-sentence-item">
-                    <div className="combined-item-header">
-                      <div className="item-number">#{i + 1}</div>
-                      <div className="item-relation">
-                        <span className="relation-icon-small">🔗</span>
-                        {s.relation}
+                {combinedSentences.slice(-1).map((s) => {
+                  const actualIndex = combinedSentences.length - 1;
+                  const combinedId = s.sentence_ids.sort().join("_");
+                  const isInFinal = inFinalCombinedSentences.has(combinedId);
+
+                  return (
+                    <div
+                      key={`combined-${actualIndex}`}
+                      className={`combined-sentence-item ${isInFinal ? "in-final" : ""}`}
+                    >
+                      <div className="combined-item-header">
+                        <div className="item-number">#{actualIndex + 1}</div>
+                        <div className="item-relation">
+                          <span className="relation-icon-small">🔗</span>
+                          {s.relation}
+                        </div>
+
+                        {isInFinal ? (
+                          <div className="final-badge">✓ In Final</div>
+                        ) : (
+                          <button
+                            className="add-final-btn-small"
+                            onClick={() => handleAddToFinal(s)}
+                            type="button"
+                          >
+                            Add to Final
+                          </button>
+                        )}
                       </div>
-                      {i === combinedSentences.length - 1 && (
-                        <span className="new-badge">New</span>
-                      )}
-                    </div>
-                    <div className="combined-item-text">
-                      {s.text}
-                    </div>
-                    <div className="combined-item-footer">
-                      <div className="item-source">
-                        <span className="source-icon">📌</span>
-                        Created from {s.sentence_ids.length} sentences
-                      </div>
-                      <div className="item-actions">
-                        <button
-                          type="button"
-                          className="remove-combined-btn"
-                          onClick={() => handleRemoveCombined(i)}
-                          title="Remove this combined sentence"
-                        >
-                          <span className="remove-icon">🗑️</span>
-                          Remove
-                        </button>
+
+                      <div className="combined-item-text">{s.text}</div>
+
+                      <div className="combined-item-footer">
+                        <div className="item-source">
+                          <span className="source-icon">📌</span>
+                          From {s.sentence_ids.length} sentence
+                          {s.sentence_ids.length > 1 ? "s" : ""}
+                        </div>
+
+                        <div className="item-actions">
+                          <button
+                            type="button"
+                            className="remove-combined-btn"
+                            onClick={() => handleRemoveCombined(actualIndex)}
+                            aria-label="Remove combined sentence"
+                          >
+                            <span className="remove-icon">🗑️</span> Remove
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1166,81 +1265,27 @@ export default function SelectRelations({
 
       {/* Final Section */}
       <section className="final-section" ref={finalSectionRef}>
-        <div className="section-header">
-          <div>
-            <h2 className="section-title">Final Recipe Text</h2>
-            <p className="section-subtitle">
-              Add steps from the left, arrange them, and generate a smooth running text.
-            </p>
-          </div>
-          <div className="section-actions">
-            <button
-              className="generate-btn"
-              onClick={handleGenerateRunningText}
-              disabled={finalStructure.length === 0 || generating}
-            >
-              {generating ? (
-                <>
-                  <span className="spinner-small"></span>
-                  Generating...
-                </>
-              ) : (
-                <>
-                  🧠 Generate Running Text
-                </>
-              )}
-            </button>
-            <button
-              className="evaluate-btn"
-              onClick={handleSubmitFinalEvaluation}
-              disabled={!generatedText.trim() || evaluating}
-            >
-              {evaluating ? (
-                <>
-                  <span className="spinner-small"></span>
-                  Evaluating...
-                </>
-              ) : (
-                <>
-                  📊 Evaluate Final Text
-                </>
-              )}
-            </button>
-            <button type="button" className="secondary-btn" onClick={handleCopyFinal}>
-              📋 Copy Final Text
-            </button>
-            <button type="button" className="secondary-btn" onClick={handleSaveAll}>
-              💾 Save Combined
-            </button>
-          </div>
-        </div>
-
         <div className="final-content">
-          {/* FINAL STEPS LIST */}
+          {/* Steps List */}
           <div className="final-steps-panel">
-            <div className="list-header" style={{ padding: '20px 20px 0 20px' }}>
-              <h3>Included Steps</h3>
+            <div className="list-header">
+              <h3>Included Steps For Reording ({finalSteps.length})</h3>
               <button
                 type="button"
                 className="secondary-btn"
                 onClick={handleKeepInOrder}
                 disabled={finalSteps.length === 0}
-                style={{
-                  backgroundColor: "#10b981",
-                  color: "white",
-                  border: "none",
-                  fontWeight: "600",
-                }}
+                aria-label="Apply custom order"
               >
-                📋 Keep in Order
+                📋 Apply Order
               </button>
             </div>
-            
+
             <div className="steps-list-final">
               {finalSteps.length === 0 ? (
                 <div className="empty-state">
                   <div className="empty-icon">📥</div>
-                  <p>No steps added yet. Use "➕ Add to Final" on any step.</p>
+                  <p>Add sentences using "Add to Final" button</p>
                 </div>
               ) : (
                 finalSteps.map((step, index) => {
@@ -1256,31 +1301,25 @@ export default function SelectRelations({
                             placeholder="#"
                             min="1"
                             max={finalSteps.length}
-                            onChange={(e) => handleUserOrderChange(index, e.target.value)}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.target.select();
-                            }}
-                            title="Enter order number (1, 2, 3...)"
-                            style={{
-                              width: "40px",
-                              padding: "4px",
-                              textAlign: "center",
-                              border: "1px solid #d1d5db",
-                              borderRadius: "4px",
-                              fontSize: "12px",
-                              marginRight: "8px"
-                            }}
+                            onChange={(e) =>
+                              handleUserOrderChange(index, e.target.value)
+                            }
+                            onClick={(e) => e.target.select()}
+                            title="Order number"
+                            aria-label={`Order for step ${index + 1}`}
                           />
                           <div className="order-number">{index + 1}</div>
                         </div>
                         <div className="step-text-final">
                           <p>{step}</p>
-                          {structureItem.type === "combined" && structureItem.relation && (
-                            <div className="step-relation-tag">
-                              <small>Relation: <strong>{structureItem.relation}</strong></small>
-                            </div>
-                          )}
+                          {structureItem.type === "combined" &&
+                            structureItem.relation && (
+                              <div className="step-relation-tag">
+                                <small>
+                                  <strong>{structureItem.relation}</strong>
+                                </small>
+                              </div>
+                            )}
                         </div>
                       </div>
                       <div className="step-actions">
@@ -1289,16 +1328,7 @@ export default function SelectRelations({
                           className="action-btn"
                           onClick={() => moveFinalStep(index, -1)}
                           disabled={index === 0}
-                          title="Move up"
-                          style={{
-                            padding: "6px 10px",
-                            background: "#e5e7eb",
-                            color: "#4b5563",
-                            border: "none",
-                            borderRadius: "4px",
-                            cursor: "pointer",
-                            fontSize: "12px"
-                          }}
+                          aria-label="Move step up"
                         >
                           ⬆
                         </button>
@@ -1307,16 +1337,7 @@ export default function SelectRelations({
                           className="action-btn"
                           onClick={() => moveFinalStep(index, 1)}
                           disabled={index === finalSteps.length - 1}
-                          title="Move down"
-                          style={{
-                            padding: "6px 10px",
-                            background: "#e5e7eb",
-                            color: "#4b5563",
-                            border: "none",
-                            borderRadius: "4px",
-                            cursor: "pointer",
-                            fontSize: "12px"
-                          }}
+                          aria-label="Move step down"
                         >
                           ⬇
                         </button>
@@ -1324,16 +1345,7 @@ export default function SelectRelations({
                           type="button"
                           className="action-btn delete"
                           onClick={() => handleRemoveFromFinal(index)}
-                          title="Delete"
-                          style={{
-                            padding: "6px 10px",
-                            background: "#fee2e2",
-                            color: "#dc2626",
-                            border: "1px solid #fecaca",
-                            borderRadius: "4px",
-                            cursor: "pointer",
-                            fontSize: "12px"
-                          }}
+                          aria-label="Remove step"
                         >
                           🗑
                         </button>
@@ -1343,20 +1355,52 @@ export default function SelectRelations({
                 })
               )}
             </div>
+            <div className="reorder-generate-box">
+              <button
+                className="generate-btn full-width"
+                onClick={handleGenerateRunningText}
+                disabled={finalStructure.length === 0 || generating}
+                type="button"
+              >
+                {generating ? "Generating..." : "🧠 Generate Running Text"}
+              </button>
+            </div>
           </div>
 
-          {/* PREVIEW PANEL */}
+          {/* Preview Panel */}
           <div className="preview-panel">
             <div className="preview-content">
               <div className="text-header">
-                <h3 style={{ marginBottom: '8px' }}>Running Text Preview</h3>
+                <h3>Running Text</h3>
+
+                <div className="text-header-actions">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Copy generated text"
+                  >
+                    📋 Copy
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Save all combinations"
+                  >
+                    💾 Save
+                  </button>
+                </div>
+
                 <div className="text-header-badges">
-                  <span className={`text-badge ${generatedText ? 'success' : 'info'}`}>
-                    {generatedText ? 'Generated Text' : 'Ready for Generation'}
+                  <span
+                    className={`text-badge ${generatedText ? "success" : "info"}`}
+                  >
+                    {generatedText ? "Generated" : "Ready"}
                   </span>
                   {evaluationResult && (
-                    <span className={`score-badge ${evaluationResult.is_correct ? 'correct' : 'incorrect'}`}>
-                      {evaluationResult.similarity_score}% match
+                    <span
+                      className={`score-badge ${evaluationResult.is_correct ? "correct" : "incorrect"}`}
+                    >
+                      {evaluationResult.overall_score}/10
                     </span>
                   )}
                 </div>
@@ -1364,38 +1408,50 @@ export default function SelectRelations({
 
               {generating ? (
                 <div className="generating-state">
-                  <div className="loading-spinner" style={{ width: '32px', height: '32px' }}></div>
-                  <p>Generating running text...</p>
+                  <div className="loading-spinner"></div>
+                  <p>Generating...</p>
                 </div>
               ) : generatedText ? (
                 <div className="generated-text">
-                  <div className="text-content">
-                    {generatedText}
-                  </div>
+                  <div className="text-content">{generatedText}</div>
                   {evaluationResult ? (
-                    <div className={`correction-hint ${evaluationResult.is_correct ? 'success' : 'warning'}`}>
-                      {evaluationResult.is_correct ? (
-                        <small>✅ Perfect match! Click "Evaluate Final Text" to see detailed results.</small>
-                      ) : (
-                        <small>📝 Evaluation complete. Click "Evaluate Final Text" to see suggestions.</small>
-                      )}
+                    <div
+                      className={`correction-hint ${evaluationResult.is_correct ? "success" : "warning"}`}
+                    >
+                      <small>
+                        {evaluationResult.is_correct
+                          ? "✅ Perfect!"
+                          : `Score: ${evaluationResult.overall_score}/10`}
+                      </small>
                     </div>
                   ) : (
                     <div className="correction-hint">
-                      <small>📊 Click "Evaluate Final Text" to check against correct answer</small>
+                      <small>📊 Click "Evaluate" to check</small>
                     </div>
                   )}
                 </div>
               ) : (
                 <div className="empty-preview">
                   <div className="empty-icon">📄</div>
-                  <p>Click "Generate Running Text" to create your final recipe text.</p>
+                  <p>Click "Generate" to create text</p>
                   <p className="hint-text">
-                    <small>Steps added: {finalSteps.length}. Ready to generate.</small>
+                    <small>Steps: {finalSteps.length}</small>
                   </p>
                 </div>
               )}
             </div>
+            {generatedText && (
+              <div className="evaluate-box">
+                <button
+                  className="evaluate-btn full-width"
+                  onClick={handleSubmitFinalEvaluation}
+                  disabled={evaluating}
+                  type="button"
+                >
+                  {evaluating ? "Evaluating..." : "📊 Evaluate Text"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -1407,5 +1463,6 @@ SelectRelations.propTypes = {
   task: PropTypes.object,
   level: PropTypes.string,
   taskId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  category: PropTypes.string, // ADDED: category prop type
   onBack: PropTypes.func,
 };

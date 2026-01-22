@@ -1,6 +1,6 @@
 // services/authService.js
 
-const API_URL = "http://localhost:5000/api/auth";
+const API_URL = "http://10.4.16.167:3003/api/auth";
 
 /* -------------------------
    Helper for API calls

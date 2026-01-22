@@ -1,5 +1,5 @@
 
-export const API_URL = "http://localhost:5000/api/auth";
+export const API_URL = "http://10.4.16.167:3003/api/auth";
 
 /* -------------------------
    Email Validation
@@ -61,7 +61,7 @@ export const isAuthenticated = () => {
 -------------------------- */
 export const RECIPE_FEATURES = {
   login: [
-    { icon: "fa-book-open", text: "Access 5000+ Recipes" },
+    { icon: "fa-book-open", text: "Access 3003+ Recipes" },
     { icon: "fa-video", text: "Step-by-Step Video Tutorials" },
     { icon: "fa-utensils", text: "Chef-Crafted Instructions" },
     { icon: "fa-heart", text: "Save Favorite Recipes" },

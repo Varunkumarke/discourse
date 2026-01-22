@@ -81,7 +81,7 @@ const Signup = () => {
       }
     >
       <div className="form-header">
-        <h1>Become an EduMaster</h1>
+        <h1>Become an LearnSphere</h1>
         <p>Create your student account</p>
       </div>
 

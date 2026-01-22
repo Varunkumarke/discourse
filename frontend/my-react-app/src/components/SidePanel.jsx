@@ -4,7 +4,7 @@ const SidePanel = ({ title, subtitle, features, actionText, actionLink }) => {
       <div className="panel-content">
         <div className="brand">
           <i className="fas fa-user-graduate"></i>
-          <span>EduMaster</span>
+          <span>LearnSphere</span>
         </div>
 
         <h2>{title}</h2>

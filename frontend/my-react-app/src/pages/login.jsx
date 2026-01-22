@@ -23,7 +23,7 @@ function Login() {
 
   useEffect(() => {
     if (successMessage) {
-      const timer = setTimeout(() => setSuccessMessage(""), 3000);
+      const timer = setTimeout(() => setSuccessMessage(""), 3003);
       return () => clearTimeout(timer);
     }
   }, [successMessage]);
@@ -60,7 +60,7 @@ function Login() {
         <div className="form-container">
           <div className="form-header">
             <h1>Welcome Back Learner!</h1>
-            <p>Sign in to continue your learning journey with EduMaster</p>
+            <p>Sign in to continue your learning journey with LearnSphere</p>
           </div>
 
           {successMessage && (
@@ -113,12 +113,12 @@ function Login() {
             </div>
 
             <button className="btn" type="submit">
-              Sign In to EduMaster
+              Sign In to LearnSphere
             </button>
           </form>
 
           <div className="switch-form">
-            New to EduMaster?
+            New to LearnSphere?
             <Link to="/signup"> Create a student account</Link>
           </div>
         </div>
@@ -127,37 +127,38 @@ function Login() {
           <div className="panel-content">
             <div className="brand">
               <i className="fas fa-graduation-cap"></i>
-              <span>EduMaster</span>
+              <span>LearnSphere</span>
             </div>
 
             <h2>Empower Your Learning</h2>
             <p>
-              Join thousands of students and educators who trust EduMaster
+              Join thousands of students and educators who trust LearnSphere
               for academic growth and skill development
             </p>
 
             <div className="features">
-              <div className="feature">
-                <i className="fas fa-book"></i>
-                <span>Structured Learning Resources</span>
-              </div>
-              <div className="feature">
-                <i className="fas fa-video"></i>
-                <span>Interactive Video Lectures</span>
-              </div>
-              <div className="feature">
-                <i className="fas fa-chalkboard-teacher"></i>
-                <span>Expert-Led Courses</span>
-              </div>
-              <div className="feature">
-                <i className="fas fa-chart-line"></i>
-                <span>Track Your Learning Progress</span>
-              </div>
-            </div>
+  <div className="feature">
+    <i className="fas fa-book-open"></i>
+    <span>Vocabulary</span>
+  </div>
+  <div className="feature">
+    <i className="fas fa-comments"></i>
+    <span>Conversation</span>
+  </div>
+  <div className="feature">
+    <i className="fas fa-pen-fancy"></i>
+    <span>Sentence Composition</span>
+  </div>
+  <div className="feature">
+    <i className="fas fa-file-alt"></i>
+    <span>Text Composition</span>
+  </div>
+</div>
 
-            <Link to="/signup" className="btn btn-outline">
+
+            {/* <Link to="/signup" className="btn btn-outline">
               Start Learning Free
-            </Link>
+            </Link> */}
           </div>
         </div>
       </div>
