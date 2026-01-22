@@ -51,8 +51,8 @@ def register():
 
         send_email(
             email,
-            "Welcome to RecipeMaster",
-            f"Hello {user.name}, welcome to RecipeMaster!"
+            "Welcome to LearnSphere",
+            f"Hello {user.name}, welcome to LearnSphere!"
         )
 
         return jsonify({
@@ -126,7 +126,7 @@ def forgot_password():
             }}
         )
 
-        reset_url = f"http://localhost:5173/reset-password?token={reset_token}"
+        reset_url = f"http://10.4.16.167:5173/reset-password?token={reset_token}"
 
         send_email(
             email,

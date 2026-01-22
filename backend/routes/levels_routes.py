@@ -1,3 +1,4 @@
+# levels_routes.py - UPDATED FOR FRONTEND COMPATIBILITY
 from flask import Blueprint, jsonify, request, current_app
 from datetime import datetime
 from bson import ObjectId
@@ -9,7 +10,7 @@ from typing import Dict, List, Any, Optional
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import re
-
+from db import collection
 # Load environment variables
 load_dotenv()
 
@@ -22,40 +23,45 @@ except LookupError:
     nltk.download('punkt', quiet=True)
 
 # ============================================
-# COSINE SIMILARITY STORY EVALUATOR
+# RELATION-FOCUSED STORY EVALUATOR
 # ============================================
 
-class CosineStoryEvaluator:
+class RelationFocusedEvaluator:
     """
-    Cosine similarity based story evaluation system
-    Compares user's combined text with reference story
+    Evaluator that focuses on finding the correct relation between sentences
     """
     
     def __init__(self):
-        """Initialize the cosine similarity evaluator"""
+        """Initialize the relation-focused evaluator"""
         self.vectorizer = TfidfVectorizer(
             stop_words='english',
-            ngram_range=(1, 2),  # Use unigrams and bigrams
+            ngram_range=(1, 2),
             max_features=1000
         )
         
-        self.discourse_markers = {
-            'causal': ['because', 'since', 'therefore', 'thus', 'hence', 'consequently'],
-            'temporal': ['then', 'next', 'after', 'before', 'while', 'when', 'finally', 'later'],
-            'contrast': ['but', 'however', 'although', 'though', 'nevertheless', 'yet', 'whereas'],
-            'addition': ['and', 'also', 'furthermore', 'moreover', 'additionally', 'besides'],
+        # All possible discourse relations
+        self.discourse_relations = {
+            'causal': ['because', 'since', 'therefore', 'thus', 'hence', 'consequently', 'as', 'so'],
+            'temporal': ['then', 'next', 'after', 'before', 'while', 'when', 'finally', 'later', 'as', 'during', 'meanwhile'],
+            'contrast': ['but', 'however', 'although', 'though', 'nevertheless', 'yet', 'whereas', 'while', 'on the other hand'],
+            'addition': ['and', 'also', 'furthermore', 'moreover', 'additionally', 'besides', 'in addition'],
+            'exemplification': ['for example', 'for instance', 'such as', 'specifically'],
+            'result': ['so', 'therefore', 'thus', 'consequently', 'as a result', 'hence'],
+            'purpose': ['so that', 'in order to', 'so as to'],
+            'condition': ['if', 'unless', 'provided that', 'as long as']
         }
         
-        print("✅ CosineStoryEvaluator initialized")
+        # Flatten all relations for checking
+        self.all_relations = []
+        for relations in self.discourse_relations.values():
+            self.all_relations.extend(relations)
+        
+        print("✅ RelationFocusedEvaluator initialized")
     
     def preprocess_text(self, text: str) -> str:
-        """Clean and preprocess text for similarity comparison"""
-        # Convert to lowercase
+        """Clean and preprocess text"""
         text = text.lower()
-        # Remove extra whitespace
         text = re.sub(r'\s+', ' ', text)
-        # Remove punctuation (keeping basic sentence structure)
-        text = re.sub(r'[^\w\s]', ' ', text)
         return text.strip()
     
     def calculate_similarity(self, text1: str, text2: str) -> float:
@@ -63,11 +69,9 @@ class CosineStoryEvaluator:
         if not text1 or not text2:
             return 0.0
         
-        # Preprocess both texts
         text1_clean = self.preprocess_text(text1)
         text2_clean = self.preprocess_text(text2)
         
-        # Create TF-IDF vectors
         try:
             tfidf_matrix = self.vectorizer.fit_transform([text1_clean, text2_clean])
             similarity = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0]
@@ -76,151 +80,259 @@ class CosineStoryEvaluator:
             print(f"Error calculating similarity: {e}")
             return 0.0
     
-    def analyze_structure(self, user_text: str, reference_text: str) -> Dict[str, Any]:
-        """Analyze structural aspects of the text"""
-        user_sentences = nltk.sent_tokenize(user_text)
-        reference_sentences = nltk.sent_tokenize(reference_text)
+    def find_used_relation(self, text: str) -> Dict[str, Any]:
+        """Find which discourse relation is used in the text"""
+        text_lower = text.lower()
         
-        # Calculate sentence count ratio
-        sentence_ratio = len(user_sentences) / max(len(reference_sentences), 1)
+        used_relation = None
+        relation_type = None
         
-        # Calculate word count ratio
-        user_words = len(user_text.split())
-        reference_words = len(reference_text.split())
-        word_ratio = user_words / max(reference_words, 1)
+        for rel_type, relations in self.discourse_relations.items():
+            for relation in relations:
+                # Check if relation appears as a separate word (with word boundaries)
+                pattern = r'\b' + re.escape(relation) + r'\b'
+                if re.search(pattern, text_lower):
+                    used_relation = relation
+                    relation_type = rel_type
+                    break
+            if used_relation:
+                break
         
-        # Analyze discourse markers
-        discourse_score = 0
-        marker_counts = {}
-        for category, markers in self.discourse_markers.items():
-            count = 0
-            for marker in markers:
-                count += user_text.lower().count(marker)
-            marker_counts[category] = count
-            if count > 0:
-                discourse_score += min(1, count / 2)  # Cap contribution at 1 per category
-        
-        # Normalize discourse score (0-10 scale)
-        discourse_score = min(10, discourse_score * 2.5)
+        # Also check for comma usage (implicit relation)
+        if ',' in text and not used_relation:
+            used_relation = ','
+            relation_type = 'implicit'
         
         return {
-            'sentence_count': len(user_sentences),
-            'word_count': user_words,
-            'sentence_ratio': round(float(sentence_ratio), 2),
-            'word_ratio': round(float(word_ratio), 2),
-            'discourse_score': round(float(discourse_score), 2),
-            'marker_counts': marker_counts
+            'relation': used_relation,
+            'type': relation_type,
+            'text': text
         }
     
-    def evaluate_story(self, user_text: str, reference_text: str) -> Dict[str, Any]:
-        """Evaluate user's story against reference story"""
-        if not user_text or len(user_text.strip()) < 10:
+    def find_correct_combination(self, sentence_texts: List[str], reference_story: str) -> Dict[str, Any]:
+        """
+        Find how these sentences are actually combined in the reference story
+        Returns the correct combined version and the relation used
+        """
+        if not sentence_texts or len(sentence_texts) < 2:
             return {
-                'overall_score': 0,
-                'is_correct': False,
-                'error': 'Text too short for meaningful evaluation (minimum 10 characters)'
+                'found': False,
+                'message': 'Need at least 2 sentences to find a relation'
             }
         
-        if not reference_text:
-            return {
-                'overall_score': 0,
-                'is_correct': False,
-                'error': 'No reference text provided for comparison'
-            }
+        # Preprocess texts
+        reference_lower = reference_story.lower()
+        sentence_texts_lower = [self.preprocess_text(s) for s in sentence_texts]
         
-        print(f"🔍 Cosine evaluation started:")
-        print(f"   User text: {user_text[:50]}...")
-        print(f"   Reference text: {reference_text[:50]}...")
-        
+        # Tokenize the reference story into sentences
         try:
-            # Calculate cosine similarity (0-1 scale)
-            similarity = self.calculate_similarity(user_text, reference_text)
+            reference_sentences = nltk.sent_tokenize(reference_story)
+        except Exception as e:
+            print(f"Error tokenizing reference story: {e}")
+            # Fallback to simple period splitting
+            reference_sentences = [s.strip() for s in reference_story.split('.') if s.strip()]
+        
+        # Look through each sentence in the reference story
+        for ref_sent in reference_sentences:
+            ref_sent_lower = ref_sent.lower()
             
-            # Analyze structure
-            structure = self.analyze_structure(user_text, reference_text)
+            # Check if ALL sentence texts appear in this reference sentence
+            all_found = True
+            for text in sentence_texts_lower:
+                if text not in ref_sent_lower:
+                    all_found = False
+                    break
             
-            # Calculate overall score (weighted combination)
-            # 70% similarity + 30% structure
-            similarity_component = similarity * 10  # Convert to 0-10 scale
-            structure_component = structure['discourse_score']
+            if all_found:
+                # We found the combined sentence!
+                # Extract the exact combined part
+                combined = ref_sent.strip()
+                
+                # Find what relation is used
+                relation_info = self.find_used_relation(combined)
+                
+                return {
+                    'found': True,
+                    'correct_combination': combined,
+                    'relation_info': relation_info,
+                    'original_sentences': sentence_texts
+                }
+        
+        # If not found in the same sentence, try to find them in consecutive sentences
+        for i in range(len(reference_sentences) - 1):
+            current_sent = reference_sentences[i].lower()
+            next_sent = reference_sentences[i + 1].lower()
             
-            overall_score = (similarity_component * 0.7) + (structure_component * 0.3)
+            # Check if first sentence is in current_sent and second in next_sent
+            if (sentence_texts_lower[0] in current_sent and 
+                len(sentence_texts_lower) > 1 and 
+                sentence_texts_lower[1] in next_sent):
+                
+                combined = reference_sentences[i].strip() + " " + reference_sentences[i + 1].strip()
+                relation_info = self.find_used_relation(combined)
+                
+                return {
+                    'found': True,
+                    'correct_combination': combined,
+                    'relation_info': relation_info,
+                    'original_sentences': sentence_texts
+                }
+        
+        # If still not found, check if sentences appear individually in the story
+        individual_sentences = []
+        for text in sentence_texts:
+            for sent in reference_sentences:
+                if self.preprocess_text(text) in self.preprocess_text(sent):
+                    individual_sentences.append(sent)
+                    break
+        
+        if len(individual_sentences) >= 2:
+            # Analyze what relation might be appropriate
+            suggested_relation = self.suggest_relation(sentence_texts[0], sentence_texts[1])
             
-            # Determine if correct (adjustable threshold)
-            is_correct = overall_score >= 6.0
+            return {
+                'found': False,
+                'individual_sentences': individual_sentences,
+                'suggested_relation': suggested_relation,
+                'message': 'Sentences not found combined in reference. Suggested relation based on meaning.'
+            }
+        
+        return {
+            'found': False,
+            'message': 'Could not find sentences in reference story'
+        }
+    
+    def suggest_relation(self, sentence1: str, sentence2: str) -> Dict[str, Any]:
+        """Suggest an appropriate relation between two sentences based on their content"""
+        s1_lower = sentence1.lower()
+        s2_lower = sentence2.lower()
+        
+        # Check for causal relationships based on meaning (not just keywords)
+        # Example: "Rohan missed the bus" (effect) and "he woke up late" (cause)
+        
+        # Pattern 1: First sentence shows effect, second shows cause
+        effect_keywords = ['missed', 'failed', 'could not', 'did not', 'unable to', 'forgot', 'lost']
+        cause_keywords = ['because', 'since', 'due to', 'as a result of', 'woke up', 'was late', 'was sick', 'was tired']
+        
+        # Check if first sentence has effect and second shows cause
+        has_effect = any(word in s1_lower for word in effect_keywords)
+        has_cause_indicators = any(word in s2_lower for word in ['late', 'early', 'sick', 'tired', 'forgot', 'busy', 'traffic'])
+        
+        if has_effect and has_cause_indicators:
+            return {'relation': 'because', 'type': 'causal', 'explanation': 'Shows cause and effect'}
+        
+        # Check for temporal relationships
+        temporal_keywords = ['then', 'after', 'before', 'when', 'while', 'during', 'later', 'next']
+        if any(word in s1_lower for word in temporal_keywords) or any(word in s2_lower for word in temporal_keywords):
+            return {'relation': 'then', 'type': 'temporal', 'explanation': 'Shows time sequence'}
+        
+        # Check for contrast
+        contrast_keywords = ['but', 'however', 'although', 'though', 'yet', 'whereas']
+        if any(word in s1_lower for word in contrast_keywords) or any(word in s2_lower for word in contrast_keywords):
+            return {'relation': 'but', 'type': 'contrast', 'explanation': 'Shows contrast'}
+        
+        # Check for result
+        result_keywords = ['so', 'therefore', 'thus', 'consequently']
+        if any(word in s1_lower for word in result_keywords) or any(word in s2_lower for word in result_keywords):
+            return {'relation': 'so', 'type': 'result', 'explanation': 'Shows result'}
+        
+        # Default to addition
+        return {'relation': 'and', 'type': 'addition', 'explanation': 'Adds information'}
+    
+    def evaluate_combination(self, user_combined: str, sentence_texts: List[str], reference_story: str) -> Dict[str, Any]:
+        """Evaluate the user's combination against the correct one"""
+        # Find correct combination
+        correct_info = self.find_correct_combination(sentence_texts, reference_story)
+        
+        # Analyze user's combination
+        user_relation_info = self.find_used_relation(user_combined)
+        
+        if correct_info['found']:
+            # Calculate similarity with correct combination
+            similarity = self.calculate_similarity(user_combined, correct_info['correct_combination'])
             
-            # Generate feedback
-            feedback = self._generate_feedback(similarity, structure, overall_score)
+            # Check if relation is correct
+            relation_correct = False
+            if user_relation_info['relation'] and correct_info['relation_info']['relation']:
+                user_rel = user_relation_info['relation'].lower()
+                correct_rel = correct_info['relation_info']['relation'].lower()
+                relation_correct = user_rel == correct_rel
+            
+            # Score based on similarity and relation correctness
+            similarity_score = similarity * 10  # Convert to 0-10 scale
+            relation_score = 10 if relation_correct else 5  # Penalty for wrong relation
+            
+            overall_score = (similarity_score * 0.7) + (relation_score * 0.3)
             
             return {
                 'overall_score': round(float(overall_score), 2),
-                'similarity_score': round(float(similarity), 3),  # Raw similarity 0-1
-                'similarity_component': round(float(similarity_component), 2),  # 0-10 scale
-                'structure_component': round(float(structure_component), 2),
-                'is_correct': bool(is_correct),
-                'structure_analysis': structure,
-                'feedback': feedback,
-                'explanation': self._generate_explanation(overall_score, similarity)
+                'similarity_score': round(float(similarity), 3),
+                'similarity_percentage': round(float(similarity) * 100, 1),
+                'relation_correct': relation_correct,
+                'user_relation': user_relation_info,
+                'correct_combination': correct_info['correct_combination'],
+                'correct_relation': correct_info['relation_info'],
+                'is_correct': overall_score >= 6.0,
+                'feedback': self._generate_feedback(similarity, relation_correct, correct_info, user_combined),
+                'found_in_reference': True
             }
+        else:
+            # Couldn't find exact combination, use general evaluation
+            similarity = self.calculate_similarity(user_combined, reference_story)
+            similarity_score = similarity * 10
             
-        except Exception as e:
-            print(f"❌ Error in cosine evaluation: {e}")
-            import traceback
-            traceback.print_exc()
             return {
-                'overall_score': 0,
-                'is_correct': False,
-                'error': f'Evaluation error: {str(e)}'
+                'overall_score': round(float(similarity_score), 2),
+                'similarity_score': round(float(similarity), 3),
+                'similarity_percentage': round(float(similarity) * 100, 1),
+                'relation_correct': None,
+                'user_relation': user_relation_info,
+                'correct_combination': None,
+                'suggested_relation': correct_info.get('suggested_relation'),
+                'individual_sentences': correct_info.get('individual_sentences'),
+                'is_correct': similarity_score >= 6.0,
+                'feedback': ["Sentences not found combined in reference. Check if you're combining the right sentences."],
+                'found_in_reference': False
             }
     
-    def _generate_feedback(self, similarity: float, structure: Dict, overall_score: float) -> List[str]:
-        """Generate targeted feedback based on scores"""
+    def _generate_feedback(self, similarity: float, relation_correct: bool, correct_info: Dict, user_combined: str = "") -> List[str]:
+        """Generate feedback based on evaluation"""
         feedback = []
         
-        # Similarity feedback
         if similarity >= 0.8:
-            feedback.append("🎯 Excellent! Your story closely matches the reference.")
+            feedback.append("🎯 Excellent combination! Very close to the original.")
         elif similarity >= 0.6:
-            feedback.append("👍 Good similarity to the reference story.")
+            feedback.append("👍 Good combination. Close to the reference.")
         elif similarity >= 0.4:
-            feedback.append("📝 Moderate similarity. Try to match key concepts more closely.")
+            feedback.append("📝 Reasonable attempt. Some differences from reference.")
         else:
-            feedback.append("🔍 Low similarity. Review the original sentences and their connections.")
+            feedback.append("🔍 Needs improvement. Significant differences from reference.")
         
-        # Structure feedback
-        if structure['discourse_score'] < 3:
-            feedback.append("🔗 Use more connecting words (because, then, however) to improve flow.")
-        
-        sentence_ratio = structure['sentence_ratio']
-        if sentence_ratio < 0.5:
-            feedback.append("📉 Your story is much shorter than expected. Try combining more sentences.")
-        elif sentence_ratio > 2.0:
-            feedback.append("📈 Your story is much longer than expected. Focus on the key elements.")
-        
-        # Overall score feedback
-        if overall_score >= 8:
-            feedback.append("🏆 Excellent overall composition!")
-        elif overall_score >= 6:
-            feedback.append("✅ Good attempt. Minor improvements needed.")
-        
-        if not feedback:
-            feedback.append("Keep practicing to improve your story composition skills.")
+        if correct_info.get('found', False):
+            if relation_correct:
+                feedback.append("✅ Correct relation used!")
+            else:
+                correct_rel = correct_info.get('relation_info', {}).get('relation', '')
+                user_rel_info = self.find_used_relation(user_combined)
+                user_rel = user_rel_info.get('relation', '')
+                
+                if correct_rel:
+                    if correct_rel == ',':
+                        feedback.append("ℹ️ Try connecting the sentences with a comma and appropriate conjunction.")
+                    else:
+                        feedback.append(f"ℹ️ The correct relation should be: '{correct_rel}'")
+                
+                # Add more specific feedback based on relation type
+                correct_type = correct_info.get('relation_info', {}).get('type', '')
+                if correct_type == 'causal':
+                    feedback.append("💡 This is a cause-effect relationship. The second sentence explains why the first happened.")
+                elif correct_type == 'temporal':
+                    feedback.append("⏰ This shows a time sequence. Use words like 'then', 'after', or 'before'.")
         
         return feedback
-    
-    def _generate_explanation(self, overall_score: float, similarity: float) -> str:
-        """Generate explanation of the score"""
-        if overall_score >= 8:
-            return f"Excellent story with high similarity ({similarity:.1%}) to reference."
-        elif overall_score >= 6:
-            return f"Good story with reasonable similarity ({similarity:.1%}) to reference."
-        elif overall_score >= 4:
-            return f"Fair attempt but needs improvement in matching the reference ({similarity:.1%} similarity)."
-        else:
-            return f"Needs significant improvement. Low similarity ({similarity:.1%}) to reference."
 
 # Global evaluator instance
-story_evaluator = CosineStoryEvaluator()
+story_evaluator = RelationFocusedEvaluator()
 
 # --------------------------------------------
 # HELPER FUNCTIONS
@@ -229,251 +341,355 @@ story_evaluator = CosineStoryEvaluator()
 def get_db_collections():
     """Get database collections from Flask app context"""
     db = current_app.db
-    sentences_collection = db["educational_platform_db.sentences"]
+    sentences_collection = db["sentences"]
     paragraphs_collection = db["educational_platform_db.paragraphs"]
     return sentences_collection, paragraphs_collection
-
 def get_mongo_task_id(level_name, task_id):
-    """Convert level and task_id to MongoDB task_id format"""
     return f"{level_name.lower()}_{task_id}"
 
+
 def get_reference_story(level: str, task_id: str) -> str:
-    """Get the complete reference story from MongoDB sentences"""
+    """Get the complete reference story from MongoDB"""
     try:
-        sentences_collection, _ = get_db_collections()
-        
-        # Find all sentences for this task, ordered by step_number
+        sentences_collection, paragraphs_collection = get_db_collections()
+
+        # 🔹 First: Try paragraph collection
+        paragraph_doc = paragraphs_collection.find_one({
+            "task_id": task_id,
+            "level": level
+        })
+
+        if paragraph_doc and "paragraph_text" in paragraph_doc:
+            print("paragraph_doc", paragraph_doc)
+            return paragraph_doc["paragraph_text"].strip()
+
+        # 🔹 Fallback: reconstruct from sentences collection
         sentences_cursor = sentences_collection.find(
             {"task_id": task_id, "level": level}
         ).sort("step_number", 1)
-        
-        # Build the complete story by concatenating sentences
-        story_parts = []
-        for doc in sentences_cursor:
-            story_parts.append(doc["text"])
-        
-        # Join with spaces to form complete story
-        complete_story = " ".join(story_parts)
-        
-        # Clean up any double spaces
-        complete_story = " ".join(complete_story.split())
-        
-        return complete_story
-        
+
+        story_parts = [doc["text"] for doc in sentences_cursor if "text" in doc]
+
+        return " ".join(story_parts).strip()
+
     except Exception as e:
-        print(f"Error getting reference story: {e}")
+        print(f"❌ Error getting reference story for task_id={task_id}, level={level}: {e}")
         return ""
 
-def generate_feedback(evaluation_result: Dict, reference_story: Optional[str] = None) -> Dict:
-    """Generate feedback using cosine evaluation results"""
-    if 'error' in evaluation_result:
-        return {
-            "message": f"Evaluation error: {evaluation_result['error']}",
-            "suggestions": ["Please check your input and try again."],
-            "score": 0
-        }
+def get_sentence_texts(sentence_ids: List[str], sentences_collection) -> List[str]:
+    """Get the actual text of sentences given their IDs"""
+    if not sentence_ids:
+        return []
     
-    overall_score = evaluation_result['overall_score']
+    texts = []
+    for sent_id in sentence_ids:
+        sent_doc = sentences_collection.find_one({"sentence_id": sent_id})
+        if sent_doc:
+            texts.append(sent_doc["text"].strip())
     
-    # Convert 0-10 score to 0-100 for frontend (similarity score)
-    similarity_score = overall_score * 10  # This is what frontend expects
-    
-    # Generate message based on score
-    if overall_score >= 8:
-        message = "Excellent! Your story closely matches the reference."
-    elif overall_score >= 6:
-        message = "Good job! Your story has good similarity to the reference."
-    elif overall_score >= 4:
-        message = "Fair attempt. Your story needs better alignment with the reference."
-    else:
-        message = "Needs improvement. Focus on matching the reference story more closely."
-    
-    # Get suggestions from evaluation
-    suggestions = evaluation_result.get('feedback', [])
-    
-    # Add structural information
-    structure = evaluation_result.get('structure_analysis', {})
-    suggestions.append(f"Your story has {structure.get('sentence_count', 0)} sentences.")
-    suggestions.append(f"Similarity score: {evaluation_result.get('similarity_score', 0):.1%}")
-    
-    if reference_story:
-        ref_sentences = len(nltk.sent_tokenize(reference_story))
-        suggestions.append(f"Reference story has {ref_sentences} sentences.")
-    
-    return {
-        "message": message,
-        "suggestions": suggestions,
-        "score": round(similarity_score, 1),  # This is what frontend shows as "Similarity Score"
-        "is_correct": evaluation_result['is_correct'],
-        "detailed_scores": {
-            "overall_score": overall_score,
-            "similarity": evaluation_result.get('similarity_score', 0),
-            "structure": evaluation_result.get('structure_component', 0)
-        }
-    }
+    return texts
 
-# --------------------------------------------
-# LEVELS DATA (SAME AS BEFORE)
-# --------------------------------------------
+def extract_sentence_ids_from_selected(sentence_order: List[Any]) -> List[str]:
+    """
+    Extract all sentence IDs from the sentence order array
+    Handles both simple IDs and combined sentence objects
+    """
+    sentence_ids = []
+    
+    for item in sentence_order:
+        if isinstance(item, dict):
+            if 'type' in item and item['type'] == 'combined' and 'sentences' in item:
+                # Combined sentences
+                sentence_ids.extend(item['sentences'])
+            elif 'id' in item:
+                # Single sentence with ID
+                sentence_ids.append(item['id'])
+        elif isinstance(item, str):
+            # Simple string ID
+            sentence_ids.append(item)
+        elif isinstance(item, list):
+            # List of sentence IDs
+            sentence_ids.extend(item)
+    
+    return sentence_ids
 
-LEVELS = {
-    "easy": {
-        "name": "Easy",
-        "description": "Start with basic concepts",
-        "color": "#4CAF50",
-        "tasks": [
-            {"id": 1, "title": "Introduction to Variables", "description": "Learn about variable declaration"},
-            {"id": 2, "title": "Basic Data Types", "description": "Understand int, string, boolean types"},
-            {"id": 3, "title": "Simple Arithmetic", "description": "Practice basic math operations"},
-            {"id": 4, "title": "String Concatenation", "description": "Learn to combine strings"},
-            {"id": 5, "title": "Conditional Basics", "description": "Introduction to if statements"},
-            {"id": 6, "title": "Simple Loops", "description": "Learn for and while loops"},
-            {"id": 7, "title": "Function Basics", "description": "Create your first function"},
-            {"id": 8, "title": "Arrays and Lists", "description": "Work with collections of data"},
-            {"id": 9, "title": "Input and Output", "description": "Read user input and display results"},
-            {"id": 10, "title": "Basic Debugging", "description": "Learn to find and fix errors"},
-        ],
-    },
-    "medium": {
-        "name": "Medium",
-        "description": "Intermediate level challenges",
-        "color": "#FFC107",
-        "tasks": [
-            {"id": 1, "title": "Object-Oriented Programming", "description": "Learn classes and objects"},
-            {"id": 2, "title": "Error Handling", "description": "Try-catch and exception handling"},
-            {"id": 3, "title": "File Operations", "description": "Read and write files"},
-            {"id": 4, "title": "Working with APIs", "description": "Make HTTP requests and handle responses"},
-            {"id": 5, "title": "Data Structures", "description": "Dictionaries, sets, and tuples"},
-            {"id": 6, "title": "List Comprehension", "description": "Advanced list operations"},
-            {"id": 7, "title": "Recursion", "description": "Functions that call themselves"},
-            {"id": 8, "title": "Regular Expressions", "description": "Pattern matching and text processing"},
-            {"id": 9, "title": "Database Basics", "description": "SQL and database connections"},
-            {"id": 10, "title": "JSON Handling", "description": "Parse and generate JSON data"},
-        ],
-    },
-    "hard": {
-        "name": "Hard",
-        "description": "Advanced programming concepts",
-        "color": "#FF5722",
-        "tasks": [
-            {"id": 1, "title": "Design Patterns", "description": "Singleton, Factory, Observer patterns"},
-            {"id": 2, "title": "Multithreading", "description": "Concurrent programming and threading"},
-            {"id": 3, "title": "Memory Management", "description": "Garbage collection and optimization"},
-            {"id": 4, "title": "Algorithms", "description": "Sorting, searching, and optimization"},
-            {"id": 5, "title": "Data Structure Implementation", "description": "Create your own data structures"},
-            {"id": 6, "title": "Testing and TDD", "description": "Unit testing and test-driven development"},
-            {"id": 7, "title": "Performance Optimization", "description": "Code optimization and profiling"},
-            {"id": 8, "title": "Security Best Practices", "description": "Secure coding principles"},
-            {"id": 9, "title": "Asynchronous Programming", "description": "Async/await and promises"},
-            {"id": 10, "title": "System Design", "description": "Scalable architecture design"},
-        ],
-    },
-    "pro": {
-        "name": "Pro",
-        "description": "Expert level mastery",
-        "color": "#9C27B0",
-        "tasks": [
-            {"id": 1, "title": "Microservices Architecture", "description": "Build distributed systems"},
-            {"id": 2, "title": "Cloud Deployment", "description": "AWS, Azure, or GCP deployment"},
-            {"id": 3, "title": "Machine Learning Integration", "description": "ML models in production"},
-            {"id": 4, "title": "Advanced Database Design", "description": "Optimization and sharding"},
-            {"id": 5, "title": "Blockchain Development", "description": "Smart contracts and Web3"},
-            {"id": 6, "title": "Advanced Cryptography", "description": "Encryption and security protocols"},
-            {"id": 7, "title": "Performance Engineering", "description": "High-performance systems"},
-            {"id": 8, "title": "DevOps and CI/CD", "description": "Continuous integration and deployment"},
-            {"id": 9, "title": "Open Source Contribution", "description": "Contribute to major projects"},
-            {"id": 10, "title": "Technical Leadership", "description": "Mentor and lead engineering teams"},
-        ],
-    },
-}
+def extract_sentence_texts_from_final_structure(final_structure: List[Any], sentences_collection) -> List[str]:
+    """Extract sentence texts from the final structure sent by frontend"""
+    sentence_texts = []
+    
+    for item in final_structure:
+        if isinstance(item, dict):
+            if item.get('type') == 'combined' and 'sentences' in item:
+                # Get texts for each sentence ID in combined sentence
+                for sent_id in item['sentences']:
+                    sent_doc = sentences_collection.find_one({"sentence_id": sent_id})
+                    if sent_doc:
+                        sentence_texts.append(sent_doc["text"].strip())
+            elif item.get('type') == 'sentence' and 'id' in item:
+                # Get text for single sentence
+                sent_doc = sentences_collection.find_one({"sentence_id": item['id']})
+                if sent_doc:
+                    sentence_texts.append(sent_doc["text"].strip())
+    
+    return sentence_texts
 
 # ============================================
-# ROUTES (MINIMAL CHANGES TO EXISTING ROUTES)
+# ROUTES - UPDATED FOR FRONTEND COMPATIBILITY
 # ============================================
 
 @levels_routes.route("/api/levels", methods=["GET"])
 def get_levels():
-    """Get all levels with summary information"""
+    """Get all levels summary from MongoDB"""
     try:
-        levels_summary = {}
-        for level_key, level_data in LEVELS.items():
-            levels_summary[level_key] = {
-                "name": level_data["name"],
-                "description": level_data["description"],
-                "color": level_data["color"],
-                "taskCount": len(level_data["tasks"]),
+        pipeline = [
+            {
+                "$group": {
+                    "_id": "$level",
+                    "taskCount": {"$addToSet": "$task_id"},
+                    "storyTitles": {"$addToSet": "$story_title"}
+                }
             }
+        ]
+
+        result = collection.aggregate(pipeline)
+
+
+        levels_summary = {}
+
+        for doc in result:
+            level = doc["_id"]
+            levels_summary[level] = {
+                "name": level.capitalize(),
+                "taskCount": len(doc["taskCount"]),
+                "stories": doc["storyTitles"]
+            }
+
         return jsonify(levels_summary), 200
+
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@levels_routes.route("/api/tasks/<category>/<level_name>", methods=["GET"])
+def get_tasks_by_category(category, level_name):
+    try:
+        level_name_lower = level_name.lower()
+        # Convert category to match database format
+        if category == "Text Composition":
+            category_db = "text_composition"
+        elif category == "Sentence Composition":
+            category_db = "sentence_composition"
+        elif category == "Conversation":
+            category_db = "conversation"
+        elif category == "Vocabulary":
+            category_db = "vocabulary"
+        else:
+            category_db = category.lower().replace(" ", "_")
+
+        print(f"🔍 [BACKEND] Fetching tasks for category: '{category}' (db: '{category_db}'), level: '{level_name_lower}'")
+
+        # Check if category is text_composition (the only one with actual data)
+        if category_db != "text_composition":
+            # Return empty tasks with coming_soon flag for other categories
+            print(f"⚠️ [BACKEND] Category '{category_db}' has no data - returning coming soon")
+            return jsonify({
+                "category": category,
+                "level": level_name_lower,
+                "tasks": [],  # Empty array
+                "coming_soon": True,  # Flag to indicate no data
+                "has_data": False,
+                "message": f"Content for {category} is coming soon!"
+            }), 200
+
+        # 🔥 Only fetch data for text_composition
+        # Fetch tasks for this level AND category from MongoDB
+        pipeline = [
+            {
+                "$match": {
+                    "level": level_name_lower,
+                    "category": category_db  # ADDED: Filter by category
+                }
+            },
+            {"$sort": {"step_number": 1}},
+            {
+                "$group": {
+                    "_id": "$task_id",
+                    "story_title": {"$first": "$story_title"},
+                    "sentences": {
+                        "$push": {
+                            "sentence_id": "$sentence_id",
+                            "text": "$text",
+                            "letter": "$letter",
+                            "step_number": "$step_number"
+                        }
+                    }
+                }
+            }
+        ]
+
+        print(f"📊 [BACKEND] MongoDB pipeline: {pipeline}")
+        result = list(collection.aggregate(pipeline))
+        print(f"✅ [BACKEND] Found {len(result)} tasks for category '{category_db}', level '{level_name_lower}'")
+
+        if not result:
+            print(f"⚠️ [BACKEND] No tasks found even for text_composition")
+            # Even for text_composition, if no data found
+            return jsonify({
+                "category": category,
+                "level": level_name_lower,
+                "tasks": [],
+                "coming_soon": False,
+                "has_data": False,
+                "message": "No tasks available for this level yet"
+            }), 200
+
+        tasks = []
+        for task in result:
+            tasks.append({
+                "id": task["_id"],
+                "title": task["story_title"],
+                "sentenceCount": len(task["sentences"]),
+                "sentences": task["sentences"]
+            })
+
+        print(f"📤 [BACKEND] Returning {len(tasks)} tasks for {category}")
+        
+        return jsonify({
+            "category": category,
+            "level": level_name_lower,
+            "tasks": tasks,
+            "coming_soon": False,
+            "has_data": True,
+            "message": f"Found {len(tasks)} tasks"
+        }), 200
+
+    except Exception as e:
+        print(f"❌ [BACKEND] Error in get_tasks_by_category: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
 
 @levels_routes.route("/api/levels/<level_name>", methods=["GET"])
 def get_level_tasks(level_name):
-    """Get all tasks for a specific level"""
+    """Get all tasks for a specific level from MongoDB"""
     try:
         level_name_lower = level_name.lower()
 
-        if level_name_lower not in LEVELS:
-            return jsonify({"error": "Level not found"}), 404
+        pipeline = [
+            {"$match": {"level": level_name_lower}},
+            {"$sort": {"step_number": 1}},
+            {
+                "$group": {
+                    "_id": "$task_id",
+                    "story_title": {"$first": "$story_title"},
+                    "sentences": {
+                        "$push": {
+                            "sentence_id": "$sentence_id",
+                            "text": "$text",
+                            "letter": "$letter",
+                            "step_number": "$step_number"
+                        }
+                    }
+                }
+            }
+        ]
 
-        level_data = LEVELS[level_name_lower]
-        return jsonify(
+        result = list(collection.aggregate(pipeline))
+
+        if not result:
+            return jsonify({"error": "Level not found or no tasks available"}), 404
+
+        tasks = []
+        for task in result:
+            tasks.append({
+                "id": task["_id"],
+                "title": task["story_title"],
+                "sentenceCount": len(task["sentences"]),
+                "sentences": task["sentences"]
+            })
+
+        return jsonify({
+            "level": level_name_lower,
+            "name": level_name_lower.capitalize(),
+            "description": f"{level_name_lower.capitalize()} level tasks",
+            "tasks": tasks
+        }), 200
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@levels_routes.route("/api/levels/<level_name>/tasks/<task_id>", methods=["GET"])
+def get_task(level_name, task_id):
+    """Get a specific task from MongoDB by level and task_id"""
+    try:
+        level_name_lower = level_name.lower()
+
+        sentences_collection, _ = get_db_collections()
+
+        # Fetch all sentences for this task
+        sentences_cursor = sentences_collection.find(
             {
                 "level": level_name_lower,
-                "name": level_data["name"],
-                "description": level_data["description"],
-                "color": level_data["color"],
-                "tasks": level_data["tasks"],
+                "task_id": task_id
             }
-        ), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@levels_routes.route("/api/levels/<level_name>/tasks/<int:task_id>", methods=["GET"])
-def get_task(level_name, task_id):
-    """Get a specific task from a level"""
-    try:
-        level_name_lower = level_name.lower()
-
-        if level_name_lower not in LEVELS:
-            return jsonify({"error": "Level not found"}), 404
-
-        tasks = LEVELS[level_name_lower]["tasks"]
-        task = next((t for t in tasks if t["id"] == task_id), None)
-
-        if not task:
-            return jsonify({"error": "Task not found"}), 404
-
-        return jsonify({"level": level_name_lower, "task": task}), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@levels_routes.route("/api/select-relations/<level_name>/<int:task_id>", methods=["GET"])
-def get_task_relations(level_name, task_id):
-    """Get the select relations data for a specific task FROM MONGODB"""
-    try:
-        level_name_lower = level_name.lower()
-
-        if level_name_lower not in LEVELS:
-            return jsonify({"error": "Level not found"}), 404
-
-        tasks = LEVELS[level_name_lower]["tasks"]
-        task = next((t for t in tasks if t["id"] == task_id), None)
-
-        if not task:
-            return jsonify({"error": "Task not found"}), 404
-
-        # Get MongoDB collections
-        sentences_collection, _ = get_db_collections()
-        
-        # Get MongoDB task_id (e.g., "easy_1")
-        mongo_task_id = get_mongo_task_id(level_name_lower, task_id)
-        
-        # Fetch sentences from MongoDB
-        sentences_cursor = sentences_collection.find(
-            {"task_id": mongo_task_id}
         ).sort("step_number", 1)
-        
+
+        sentences = []
+        category = "text_composition"  # Default
+        for doc in sentences_cursor:
+            sentences.append({
+                "sentence_id": doc["sentence_id"],
+                "text": doc["text"],
+                "letter": doc.get("letter", ""),
+                "step_number": doc.get("step_number", 0)
+            })
+            # Get category from first document
+            if "category" in doc:
+                category = doc["category"]
+
+        if not sentences:
+            return jsonify({"error": "Task not found"}), 404
+
+        # Get task title
+        story_doc = sentences_collection.find_one(
+            {"level": level_name_lower, "task_id": task_id},
+            {"story_title": 1, "category": 1, "_id": 0}
+        )
+
+        task = {
+            "id": task_id,
+            "title": story_doc.get("story_title", f"Task {task_id}") if story_doc else f"Task {task_id}",
+            "category": story_doc.get("category", "text_composition") if story_doc else "text_composition",
+            "sentenceCount": len(sentences),
+            "sentences": sentences
+        }
+
+        return jsonify({
+            "level": level_name_lower,
+            "task": task,
+            "has_data": True
+        }), 200
+
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@levels_routes.route("/api/select-relations/<level_name>/<task_id>", methods=["GET"])
+def get_task_relations(level_name, task_id):
+    """Get select relations data for a specific task FROM MONGODB"""
+    try:
+        level_name_lower = level_name.lower()
+
+        sentences_collection, _ = get_db_collections()
+
+        # Fetch sentences for this level and task
+        sentences_cursor = sentences_collection.find(
+            {
+                "level": level_name_lower,
+                "task_id": task_id
+            }
+        ).sort("step_number", 1)
+
         sentences = []
         for doc in sentences_cursor:
             sentences.append({
@@ -484,41 +700,39 @@ def get_task_relations(level_name, task_id):
                 "level": doc.get("level", ""),
                 "task_id": doc.get("task_id", "")
             })
-        
-        if not sentences:
-            # Fallback to sample sentences if no data in MongoDB
-            sample_sentences = [
-                "The student studied hard for the exam.",
-                "She completed all her assignments on time.",
-                "He understood the complex concepts.",
-                "They passed with flying colors.",
-            ]
-            sentences = [{"text": s, "sentence_id": f"sample_{i+1}"} for i, s in enumerate(sample_sentences)]
 
-        # Get the complete reference story
-        reference_story = get_reference_story(level_name_lower, mongo_task_id)
-        
+        if not sentences:
+            return jsonify({"error": "No sentences found for this task"}), 404
+
+        # Get story title
+        story_doc = sentences_collection.find_one(
+            {"level": level_name_lower, "task_id": task_id},
+            {"story_title": 1, "_id": 0}
+        )
+
+        task_title = story_doc.get("story_title", f"Task {task_id}") if story_doc else f"Task {task_id}"
+
         return jsonify(
             {
                 "level": level_name_lower,
                 "taskId": task_id,
-                "mongoTaskId": mongo_task_id,
-                "taskTitle": task["title"],
+                "taskTitle": task_title,
                 "sentences": sentences,
-                "reference_story_preview": reference_story[:100] + "..." if len(reference_story) > 100 else reference_story,
-                "instructions": "Select and combine the sentences using appropriate relations.",
+                "instructions": "Select and combine sentences using appropriate relations (because, and, then, however, etc.)"
             }
         ), 200
+
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+
 # ============================================
-# UPDATED EVALUATION ENDPOINT WITH COSINE SIMILARITY
+# UPDATED EVALUATION ENDPOINT
 # ============================================
 
 @levels_routes.route("/api/evaluate-combination", methods=["POST", "OPTIONS"])
 def evaluate_combination():
-    """Evaluate the combined sentence using COSINE SIMILARITY"""
+    """Evaluate the combined sentence with focus on CORRECT RELATIONS"""
     if request.method == "OPTIONS":
         return "", 200
     
@@ -531,12 +745,13 @@ def evaluate_combination():
         task_id = data.get("task_id")
         level = data.get("level")
         combined_text = data.get("combined_text", "").strip()
-        selected_sentences = data.get("selected_sentences", [])
+        selected_sentences_data = data.get("selected_sentences", [])
         
         print(f"📥 Received evaluation request:")
         print(f"   Task ID: {task_id}")
         print(f"   Level: {level}")
-        print(f"   Text: '{combined_text[:50]}...'" if len(combined_text) > 50 else f"   Text: '{combined_text}'")
+        print(f"   Selected sentences data: {selected_sentences_data}")
+        print(f"   Combined text: '{combined_text}'")
         
         if not all([task_id, level, combined_text]):
             return jsonify({
@@ -544,8 +759,14 @@ def evaluate_combination():
                 "message": "Missing required fields: task_id, level, combined_text"
             }), 400
         
-        # Get the reference story from MongoDB
+        # Get MongoDB collections
+        sentences_collection, paragraphs_collection = get_db_collections()
+        
+        # Get the reference story
         reference_story = get_reference_story(level, task_id)
+        
+        print("📚 Reference story returned:", repr(reference_story))
+
         
         if not reference_story:
             return jsonify({
@@ -553,72 +774,97 @@ def evaluate_combination():
                 "message": f"No reference story found for task_id: {task_id}, level: {level}"
             }), 404
         
-        print(f"   Reference story: {reference_story[:50]}...")
+        # Extract sentence IDs
+        selected_sentence_ids = []
+        if isinstance(selected_sentences_data, list):
+            selected_sentence_ids = extract_sentence_ids_from_selected(selected_sentences_data)
+        elif isinstance(selected_sentences_data, str):
+            selected_sentence_ids = [selected_sentences_data]
         
-        # PERFORM COSINE SIMILARITY EVALUATION
-        print(f"   Starting cosine similarity evaluation...")
-        evaluation_result = story_evaluator.evaluate_story(combined_text, reference_story)
-        print(f"   Evaluation complete. Score: {evaluation_result.get('overall_score', 'N/A')}")
+        # Get sentence texts
+        sentence_texts = []
+        if selected_sentence_ids:
+            sentence_texts = get_sentence_texts(selected_sentence_ids, sentences_collection)
+        else:
+            sentence_texts = extract_sentence_texts_from_final_structure(selected_sentences_data, sentences_collection)
         
-        # Check for evaluation error
-        if 'error' in evaluation_result:
+        if not sentence_texts:
             return jsonify({
                 "status": "error",
-                "message": f"Evaluation failed: {evaluation_result['error']}"
-            }), 500
+                "message": "Could not extract sentence texts from selected_sentences"
+            }), 400
         
-        # Add metadata to evaluation result
-        evaluation_result['user_text'] = combined_text
-        evaluation_result['task_id'] = task_id
-        evaluation_result['level'] = level
-        evaluation_result['reference_story'] = reference_story
+        if len(sentence_texts) < 2:
+            return jsonify({
+                "status": "error",
+                "message": "Please select at least 2 sentences to combine"
+            }), 400
         
-        # Generate feedback using cosine evaluation
-        feedback = generate_feedback(evaluation_result, reference_story)
+        # PERFORM RELATION-FOCUSED EVALUATION
+        evaluation_result = story_evaluator.evaluate_combination(combined_text, sentence_texts, reference_story)
         
-        # Convert 0-10 score to 0-100 for frontend compatibility
+        # Prepare response
+        similarity_percentage = evaluation_result.get('similarity_percentage', 0)
         overall_score = evaluation_result['overall_score']
-        similarity_score = overall_score * 10  # Convert to 0-100 scale
+        
+        # Determine message based on score
+        if similarity_percentage >= 80:
+            message = "🎯 Excellent! Your combination is very close to the reference."
+        elif similarity_percentage >= 60:
+            message = "👍 Good job! Your combination is mostly correct."
+        elif similarity_percentage >= 40:
+            message = "📝 Getting there. Check the relation you used."
+        else:
+            message = "🔍 Review how these sentences should be connected."
         
         response = {
             "status": "success",
             "is_correct": evaluation_result['is_correct'],
             "overall_score": overall_score,
-            "similarity_score": round(similarity_score, 1),  # ADD THIS for frontend
-            "raw_similarity": round(evaluation_result.get('similarity_score', 0), 3),
-            "component_scores": evaluation_result.get('detailed_scores', {}),
+            "similarity_score": round(overall_score * 10, 1),
+            "similarity_percentage": similarity_percentage,
+            "message": message,
             "user_combined_text": combined_text,
-            "reference_story": reference_story,
-            "feedback": feedback,
-            "structure_analysis": evaluation_result.get('structure_analysis', {}),
-            "explanation": evaluation_result.get('explanation', '')
+            "selected_sentences": sentence_texts,
+            "selected_sentence_ids": selected_sentence_ids,
+            "user_relation": evaluation_result.get('user_relation', {}),
+            "feedback": evaluation_result.get('feedback', []),
+            "found_in_reference": evaluation_result.get('found_in_reference', False),
+            "reference_story": reference_story
         }
         
-        print(f"   ✅ Sending response with score: {response['overall_score']}")
+        # Add correct combination if found
+        if evaluation_result.get('correct_combination'):
+            response["expected_correct_text"] = evaluation_result['correct_combination']
+            response["correct_relation"] = evaluation_result.get('correct_relation', {})
+            response["relation_correct"] = evaluation_result.get('relation_correct', False)
+        
+        # Add suggestions if not found
+        elif evaluation_result.get('suggested_relation'):
+            response["suggested_relation"] = evaluation_result['suggested_relation']
+            response["individual_sentences"] = evaluation_result.get('individual_sentences', [])
+        
         return jsonify(response), 200
         
     except Exception as e:
-        print(f"❌ CRITICAL ERROR in evaluate-combination:")
-        print(f"   Error: {str(e)}")
+        print(f"❌ CRITICAL ERROR in evaluate-combination: {str(e)}")
         import traceback
-        print(f"   Traceback: {traceback.format_exc()}")
+        traceback.print_exc()
         return jsonify({
             "status": "error", 
             "message": f"Internal server error: {str(e)}"
         }), 500
 
 # ============================================
-# OTHER ROUTES (KEEPING EXISTING LOGIC)
+# OTHER ROUTES
 # ============================================
 
 @levels_routes.route("/api/get-sentences-with-id/<recipe_id>", methods=["GET"])
 def get_sentences_with_id(recipe_id):
     """Get sentences/instructions for a specific recipe FROM MONGODB"""
     try:
-        # Get MongoDB collections
         sentences_collection, _ = get_db_collections()
         
-        # Fetch sentences from MongoDB using recipe_id as task_id
         sentences_cursor = sentences_collection.find(
             {"task_id": recipe_id}
         ).sort("step_number", 1)
@@ -649,7 +895,7 @@ def get_sentences_with_id(recipe_id):
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
-# Initialize discourse relations (keeping from original)
+# Initialize discourse relations
 discourse_relations = []
 
 @levels_routes.route("/api/add-discourse", methods=["POST", "OPTIONS"])
@@ -676,7 +922,6 @@ def add_discourse():
                 }
             ), 400
 
-        # Using global discourse_relations from original code
         discourse_entry = {
             "id": len(discourse_relations) + 1,
             "sentence1_id": sentence1_id,
@@ -752,13 +997,9 @@ def get_discourse(recipe_id):
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
-# ============================================
-# GENERATE RUNNING TEXT ENDPOINT WITH COSINE EVALUATION
-# ============================================
-
 @levels_routes.route("/api/generate-running-text", methods=["POST", "OPTIONS"])
 def generate_running_text():
-    """Generate running text from ordered sentences WITH COSINE EVALUATION"""
+    """Generate running text from ordered sentences"""
     if request.method == "OPTIONS":
         return "", 200
 
@@ -771,7 +1012,7 @@ def generate_running_text():
         recipe_id = data.get("recipe_id")
         sentence_order = data.get("sentence_order", [])
         ui_language = data.get("ui_language", "english")
-        evaluate = data.get("evaluate", False)  # New parameter for evaluation
+        evaluate = data.get("evaluate", False)
 
         if not recipe_id or not sentence_order:
             return jsonify(
@@ -781,10 +1022,8 @@ def generate_running_text():
                 }
             ), 400
 
-        # Get MongoDB collections
         sentences_collection, _ = get_db_collections()
 
-        # Fetch sentences from MongoDB
         sentences_cursor = sentences_collection.find(
             {"task_id": recipe_id}
         ).sort("step_number", 1)
@@ -793,50 +1032,60 @@ def generate_running_text():
         for doc in sentences_cursor:
             sentence_map[doc["sentence_id"]] = doc["text"]
 
-        # If no sentences found in MongoDB, return error
         if not sentence_map:
             return jsonify({
                 "status": "error",
                 "message": f"No sentences found for recipe_id: {recipe_id}"
             }), 404
 
-        # Generate combined text
         generated_sentences = []
+        sentence_ids_for_eval = []
 
         for item in sentence_order:
             if isinstance(item, dict):
-                # Handle the case where item is an object (from old frontend format)
-                # Extract sentence IDs from the object structure
-                if 'type' in item and item['type'] == 'combined' and 'sentences' in item:
-                    # Combined sentence
-                    combined_sentence_ids = item['sentences']
-                    combined_text = " ".join(
-                        [sentence_map.get(sid, "") for sid in combined_sentence_ids if sid in sentence_map]
-                    )
-                    if combined_text:
+                if 'type' in item and item['type'] == 'combined':
+                    if 'text' in item and item['text']:
+                        combined_text = item['text']
                         generated_sentences.append(combined_text)
+                        if 'sentences' in item:
+                            sentence_ids_for_eval.extend(item['sentences'])
+                    elif 'sentences' in item:
+                        combined_parts = []
+                        for sid in item['sentences']:
+                            text = sentence_map.get(sid, "")
+                            if text:
+                                combined_parts.append(text)
+                        if combined_parts:
+                            combined_text = " ".join(combined_parts)
+                            generated_sentences.append(combined_text)
+                            sentence_ids_for_eval.extend(item['sentences'])
                 elif 'id' in item:
-                    # Single sentence with id field
                     text = sentence_map.get(item['id'], "")
                     if text:
                         generated_sentences.append(text)
+                        sentence_ids_for_eval.append(item['id'])
             elif isinstance(item, list):
-                # Combined sentence as list of IDs
-                combined_text = " ".join(
-                    [sentence_map.get(sid, "") for sid in item if sid in sentence_map]
-                )
-                if combined_text:
+                combined_parts = []
+                for sid in item:
+                    text = sentence_map.get(sid, "")
+                    if text:
+                        combined_parts.append(text)
+                if combined_parts:
+                    combined_text = " ".join(combined_parts)
                     generated_sentences.append(combined_text)
+                    sentence_ids_for_eval.extend(item)
             elif isinstance(item, str):
-                # Single sentence ID as string
                 text = sentence_map.get(item, "")
                 if text:
                     generated_sentences.append(text)
-            else:
-                # Handle other unexpected formats
-                print(f"⚠️ Unexpected item type in sentence_order: {type(item)} - {item}")
+                    sentence_ids_for_eval.append(item)
 
-        running_text = " ".join(generated_sentences)
+        # Join with period and space
+        running_text = ". ".join(generated_sentences)
+        if running_text and not running_text.endswith('.'):
+            running_text += '.'
+        running_text = running_text.replace('..', '.')
+        
         paragraph_wrapped = f"<p>{running_text}</p>"
 
         response = {
@@ -849,44 +1098,35 @@ def generate_running_text():
             "sentence_count": len(generated_sentences),
         }
 
-        # If evaluation is requested, use COSINE evaluation
         if evaluate and running_text:
             try:
-                # Get the reference story
-                reference_story = get_reference_story(recipe_id.split("_")[0] if "_" in recipe_id else "", recipe_id)
+                level = recipe_id.split("_")[0] if "_" in recipe_id else ""
+                reference_story = get_reference_story(level, recipe_id)
                 
                 if reference_story:
-                    # Perform cosine evaluation
-                    evaluation_result = story_evaluator.evaluate_story(running_text, reference_story)
-                    evaluation_result['user_text'] = running_text
-                    
-                    # Generate feedback using cosine evaluation
-                    feedback = generate_feedback(evaluation_result, reference_story)
+                    eval_sentence_texts = get_sentence_texts(sentence_ids_for_eval, sentences_collection)
+                    evaluation_result = story_evaluator.evaluate_combination(running_text, eval_sentence_texts, reference_story)
                     
                     response["evaluation"] = {
                         "is_correct": evaluation_result['is_correct'],
                         "overall_score": evaluation_result['overall_score'],
-                        "similarity_score": evaluation_result.get('similarity_score', 0),
-                        "component_scores": evaluation_result.get('detailed_scores', {}),
-                        "feedback": feedback
+                        "similarity_percentage": evaluation_result.get('similarity_percentage', 0),
+                        "feedback": evaluation_result.get('feedback', [])
                     }
                     
-                    response["evaluation"]["reference_story"] = reference_story
-                    
             except Exception as eval_error:
-                print(f"⚠️ Cosine evaluation error: {eval_error}")
-                # Don't fail if evaluation fails
+                print(f"⚠️ Evaluation error: {eval_error}")
 
         return jsonify(response), 200
 
     except Exception as e:
         print(f"❌ ERROR in generate-running-text: {str(e)}")
         import traceback
-        print(f"Traceback: {traceback.format_exc()}")
+        traceback.print_exc()
         return jsonify({"status": "error", "message": str(e)}), 500
 
 # ============================================
-# OTHER EXISTING ROUTES
+# OTHER ROUTES
 # ============================================
 
 @levels_routes.route("/api/submit-relations", methods=["POST", "OPTIONS"])
@@ -915,9 +1155,8 @@ def submit_relations():
 
 @levels_routes.route("/api/get-paragraph/<task_id>/<level>", methods=["GET"])
 def get_paragraph(task_id, level):
-    """Get the correct paragraph for debugging purposes"""
+    """Get the correct paragraph for debugging"""
     try:
-        # Get reference story from sentences
         reference_story = get_reference_story(level, task_id)
         
         if not reference_story:
@@ -931,52 +1170,15 @@ def get_paragraph(task_id, level):
             "task_id": task_id,
             "level": level,
             "paragraph_text": reference_story,
-            "sentence_ids": [],  # You can modify this to include sentence IDs if needed
             "paragraph_id": f"{level}_{task_id}"
         }), 200
         
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
-# ============================================
-# NEW ROUTES FOR COSINE SIMILARITY INFORMATION
-# ============================================
-
-@levels_routes.route("/api/cosine-evaluation-info", methods=["GET"])
-def cosine_evaluation_info():
-    """Get information about the cosine similarity evaluation model"""
-    return jsonify({
-        "status": "success",
-        "model": "Cosine Similarity Story Evaluator",
-        "version": "1.0",
-        "components": [
-            {
-                "name": "Cosine Similarity",
-                "description": "TF-IDF based semantic similarity between user text and reference",
-                "weight": "70%"
-            },
-            {
-                "name": "Structural Analysis", 
-                "description": "Sentence structure, discourse markers, and flow",
-                "weight": "30%"
-            }
-        ],
-        "scoring": {
-            "scale": "0-10",
-            "threshold": "6.0+ for 'correct'",
-            "interpretation": {
-                "9-10": "Excellent match",
-                "7-8.9": "Good match", 
-                "6-6.9": "Fair match",
-                "5-5.9": "Partial match",
-                "0-4.9": "Poor match"
-            }
-        }
-    }), 200
-
-@levels_routes.route("/api/test-cosine-evaluator", methods=["POST", "OPTIONS"])
-def test_cosine_evaluator():
-    """Test the cosine evaluator with custom text"""
+@levels_routes.route("/api/test-relation-evaluator", methods=["POST", "OPTIONS"])
+def test_relation_evaluator():
+    """Test the relation evaluator with custom text"""
     if request.method == "OPTIONS":
         return "", 200
     
@@ -987,21 +1189,25 @@ def test_cosine_evaluator():
             return jsonify({"status": "error", "message": "No data provided"}), 400
         
         test_text = data.get("text", "").strip()
+        sentence1 = data.get("sentence1", "").strip()
+        sentence2 = data.get("sentence2", "").strip()
         reference_text = data.get("reference_text", "").strip()
         
-        if not test_text or not reference_text:
+        if not all([test_text, sentence1, sentence2, reference_text]):
             return jsonify({
                 "status": "error", 
-                "message": "Both test text and reference text required"
+                "message": "All fields required: text, sentence1, sentence2, reference_text"
             }), 400
         
-        # Perform cosine evaluation
-        evaluation_result = story_evaluator.evaluate_story(test_text, reference_text)
+        evaluation_result = story_evaluator.evaluate_combination(
+            test_text, 
+            [sentence1, sentence2], 
+            reference_text
+        )
         
         return jsonify({
             "status": "success",
-            "test_text_preview": test_text[:100] + ("..." if len(test_text) > 100 else ""),
-            "reference_text_preview": reference_text[:100] + ("..." if len(reference_text) > 100 else ""),
+            "test_text": test_text,
             "evaluation": evaluation_result,
             "timestamp": datetime.now().isoformat()
         }), 200
@@ -1009,26 +1215,25 @@ def test_cosine_evaluator():
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
-@levels_routes.route("/api/get-reference-story/<level>/<task_id>", methods=["GET"])
-def get_reference_story_endpoint(level, task_id):
-    """Get the complete reference story for a task"""
-    try:
-        reference_story = get_reference_story(level, task_id)
-        
-        if not reference_story:
-            return jsonify({
-                "status": "error",
-                "message": f"No reference story found for level: {level}, task_id: {task_id}"
-            }), 404
-        
-        return jsonify({
-            "status": "success",
-            "level": level,
-            "task_id": task_id,
-            "reference_story": reference_story,
-            "word_count": len(reference_story.split()),
-            "sentence_count": len(nltk.sent_tokenize(reference_story))
-        }), 200
-        
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+@levels_routes.route("/api/relation-evaluation-info", methods=["GET"])
+def relation_evaluation_info():
+    """Get information about the relation-focused evaluation model"""
+    return jsonify({
+        "status": "success",
+        "model": "Relation-Focused Story Evaluator",
+        "version": "1.0",
+        "supported_relations": {
+            "causal": ["because", "since", "therefore", "thus", "hence", "consequently"],
+            "temporal": ["then", "next", "after", "before", "while", "when", "finally"],
+            "contrast": ["but", "however", "although", "though", "nevertheless", "yet"],
+            "addition": ["and", "also", "furthermore", "moreover", "additionally"]
+        },
+        "scoring": {
+            "scale": "0-10",
+            "threshold": "6.0+ for 'correct'",
+            "weights": {
+                "similarity": "70%",
+                "relation_correctness": "30%" 
+            }
+        }
+    }), 200
